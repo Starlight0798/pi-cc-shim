@@ -9,7 +9,7 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { createShimCommand } from "../src/commands.ts";
 import { loadConfig, resolvePaths } from "../src/config.ts";
 import { DumpRecorder } from "../src/dump.ts";
-import { HeaderRewriter } from "../src/headers.ts";
+import { applySessionIdHeader, HeaderRewriter } from "../src/headers.ts";
 import { localDeviceId } from "../src/identity.ts";
 import { describeMatch, TargetMatcher } from "../src/matcher.ts";
 import { addedToolNames, createPayloadRewriter } from "../src/payload.ts";
@@ -64,7 +64,12 @@ export default function ccShim(pi: ExtensionAPI): void {
 
 	pi.on("before_provider_headers", (event, ctx) => {
 		pendingHeaderSummaries = [];
-		if (evaluate(ctx).matched) pendingHeaderSummaries = headerRewriter.apply(event.headers);
+		if (evaluate(ctx).matched) {
+			pendingHeaderSummaries = [
+				...headerRewriter.apply(event.headers),
+				...applySessionIdHeader(event.headers, config.sessionIdHeader, ctx.sessionManager.getSessionId()),
+			];
+		}
 		dump.captureHeaders(event.headers);
 	});
 

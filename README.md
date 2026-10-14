@@ -2,6 +2,21 @@
 
 🛂 Use Claude models in [pi](https://pi.dev) through relays that only accept Claude Code traffic, such as anyrouter.
 
+> [!IMPORTANT]
+> **2026-10-14 — anyrouter added a new check, and this package now adapts to it.** Requests must carry the `x-claude-code-session-id` header (Claude Code sends the same UUID it puts in `metadata.user_id.session_id`); without it the relay answers `429` / `520`. The fix is in the source since 2026-10-14, so if your installed copy is older (npm `0.1.0`), update from git, or add the header yourself in `~/.pi/agent/pi-cc-shim.json`:
+>
+> ```json
+> {
+>   "headers": {
+>     "User-Agent": "claude-cli/2.1.287 (external, sdk-cli)",
+>     "x-app": "cli",
+>     "x-claude-code-session-id": "00000000-0000-0000-0000-000000000000"
+>   }
+> }
+> ```
+>
+> `headers` replaces the default object, so keep the two defaults above. A fixed UUID is enough: the relay only checks that the header is present. Background and the exact measurements are in the Troubleshooting section below.
+
 Some relays fingerprint the Anthropic Messages payload and answer `503` / `520` to anything that does not look like Claude Code, regardless of load. pi-cc-shim reshapes each request in-process via pi's `before_provider_headers` / `before_provider_request` hooks. No proxy, no extra process, and it only fires for the providers you point it at.
 
 > Third-party community package, not affiliated with Anthropic or anyrouter. It only changes the shape of requests and does not bypass authentication or billing. Use it with relay accounts you are entitled to.
@@ -11,7 +26,7 @@ Some relays fingerprint the Anthropic Messages payload and answer `503` / `520` 
 - 🪪 **Claude Code identity** — prepends the Claude Code opener to `system[]` and sets `metadata.user_id` in Claude Code's format (`device_id` stable per machine, `session_id` per session)
 - 🧰 **Placeholder tools** — adds any missing `Agent` `Bash` `Edit` `Read` `Write` `Glob` `Grep` entries to `tools[]` as inert stubs whose descriptions point at pi's real tools
 - 🏷️ **Model & betas** — strips the `[1m]` suffix from `model` and declares 1M context through the `context-1m-2025-08-07` beta instead
-- 📡 **Headers** — sends `User-Agent: claude-cli/…` and `x-app: cli`; auth headers are never touched
+- 📡 **Headers** — sends `User-Agent: claude-cli/…`, `x-app: cli` and `x-claude-code-session-id` (the session UUID Claude Code also puts in `metadata.user_id.session_id`); auth headers are never touched
 - 🎯 **Scoped** — only `anthropic-messages` providers that match your config are rewritten; an `openai-responses` provider on the same host is left alone
 - 🧠 **Self-healing tool calls** — if the model calls a stub tool, the "not found" error is rewritten into "use `read` instead" so it recovers on the next step
 - 🧊 **Cache-friendly** — never adds `cache_control`; pi's own prompt-cache breakpoints stay intact
@@ -71,6 +86,7 @@ Optional `~/.pi/agent/pi-cc-shim.json`. Each relay check maps to one field, so y
   "providers": [],
   "baseUrlPatterns": ["anyrouter.top"],
   "systemPrompt": "You are Claude Code, Anthropic's official CLI for Claude.",
+  "sessionIdHeader": "x-claude-code-session-id",
   "toolNames": ["Agent", "Bash", "Edit", "Read", "Write", "Glob", "Grep"],
   "headers": {
     "User-Agent": "claude-cli/2.1.274 (external, cli)",
@@ -82,27 +98,28 @@ Optional `~/.pi/agent/pi-cc-shim.json`. Each relay check maps to one field, so y
 }
 ```
 
-| Field | Description |
-| --- | --- |
-| `enabled` | Master switch |
-| `providers` | Exact provider keys from `models.json` to target; use it to narrow the scope |
-| `baseUrlPatterns` | Fallback match: `baseUrl` contains any of these substrings |
-| `systemPrompt` | Sentence inserted at `system[0]`; empty string disables it |
-| `toolNames` | Tool names that must be present in `tools[]`; missing ones are stubbed |
-| `headers` | Request headers to set; replaces the default object. Put `anthropic-beta` in `betas`, not here |
-| `betas` | Appended to `payload.betas` |
-| `stripModelSuffix` | Remove a trailing `[1m]` from `model` |
-| `decoyToolHints` | Rewrite the error when the model calls a stub tool |
+| Field                | Description                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------- |
+| `enabled`          | Master switch                                                                                     |
+| `providers`        | Exact provider keys from`models.json` to target; use it to narrow the scope                     |
+| `baseUrlPatterns`  | Fallback match:`baseUrl` contains any of these substrings                                       |
+| `systemPrompt`     | Sentence inserted at`system[0]`; empty string disables it                                       |
+| `sessionIdHeader`  | Header set to the session UUID on every request; empty string disables it                         |
+| `toolNames`        | Tool names that must be present in`tools[]`; missing ones are stubbed                           |
+| `headers`          | Request headers to set; replaces the default object. Put`anthropic-beta` in `betas`, not here |
+| `betas`            | Appended to`payload.betas`                                                                      |
+| `stripModelSuffix` | Remove a trailing`[1m]` from `model`                                                          |
+| `decoyToolHints`   | Rewrite the error when the model calls a stub tool                                                |
 
 Fields of the wrong type fall back to their defaults and are reported at startup and in `/cc-shim status`.
 
 ## 🕹️ Commands
 
-| Command | What it does |
-| --- | --- |
-| `/cc-shim` or `/cc-shim status` | Whether the current model matches and why, last response status, what was injected last |
-| `/cc-shim on` / `/cc-shim off` | Toggle for this session only; the config file is not written |
-| `/cc-shim dump` | Write the next request's final payload and headers (auth redacted) to `~/.pi/agent/logs/cc-shim-last.json` |
+| Command                             | What it does                                                                                                |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `/cc-shim` or `/cc-shim status` | Whether the current model matches and why, last response status, what was injected last                     |
+| `/cc-shim on` / `/cc-shim off`  | Toggle for this session only; the config file is not written                                                |
+| `/cc-shim dump`                   | Write the next request's final payload and headers (auth redacted) to`~/.pi/agent/logs/cc-shim-last.json` |
 
 A warning pops up whenever the relay answers `503` / `520`.
 
@@ -115,12 +132,13 @@ A warning pops up whenever the relay answers `503` / `520`.
 
 The status code tells you which check failed (observed on anyrouter, 2026-09-18; relays change their rules without notice):
 
-| Relay answers | What it checks | Option |
-| --- | --- | --- |
-| `503` | Claude Code opener in `system[]`, or the shape of `metadata.user_id` | `systemPrompt` (`user_id` is automatic) |
-| `520` | At least 4 Claude Code tool names in `tools[]` | `toolNames` |
-| `429` | `model` still carries a `[1M]` suffix | `stripModelSuffix` |
-| `400` | `anthropic-beta` header lacks `context-1m-2025-08-07` | `betas` |
+| Relay answers     | What it checks                                                                         | Option                                      |
+| ----------------- | -------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `503`           | Claude Code opener in`system[]`, or the shape of `metadata.user_id`                | `systemPrompt` (`user_id` is automatic) |
+| `520`           | At least 4 Claude Code tool names in`tools[]`                                        | `toolNames`                               |
+| `429`           | `model` still carries a `[1M]` suffix                                              | `stripModelSuffix`                        |
+| `429` / `520` | `x-claude-code-session-id` header missing (relay added this check around 2026-10-14) | `sessionIdHeader`                         |
+| `400`           | `anthropic-beta` header lacks `context-1m-2025-08-07`                              | `betas`                                   |
 
 ## 🛠️ Development
 

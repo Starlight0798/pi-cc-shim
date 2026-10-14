@@ -15,6 +15,8 @@ export interface ShimConfig {
 	baseUrlPatterns: string[];
 	/** Claude Code opener inserted at system[0] */
 	systemPrompt: string;
+	/** Header Claude Code uses to identify the session, value = the same UUID as metadata.user_id.session_id. Empty string disables it */
+	sessionIdHeader: string;
 	/** Claude Code tool names that must be present in tools[]; missing ones get stubs */
 	toolNames: string[];
 	/** Request headers overridden one by one. Do not put anthropic-beta here; use betas instead */
@@ -32,6 +34,7 @@ const DEFAULTS: ShimConfig = {
 	providers: [],
 	baseUrlPatterns: ["anyrouter.top"],
 	systemPrompt: "You are Claude Code, Anthropic's official CLI for Claude.",
+	sessionIdHeader: "x-claude-code-session-id",
 	toolNames: ["Agent", "Bash", "Edit", "Read", "Write", "Glob", "Grep"],
 	headers: {
 		"User-Agent": "claude-cli/2.1.274 (external, cli)",
@@ -74,6 +77,7 @@ const FIELD_KINDS: Record<keyof ShimConfig, FieldKind> = {
 	providers: "string[]",
 	baseUrlPatterns: "string[]",
 	systemPrompt: "string",
+	sessionIdHeader: "string",
 	toolNames: "string[]",
 	headers: "headers",
 	betas: "string[]",

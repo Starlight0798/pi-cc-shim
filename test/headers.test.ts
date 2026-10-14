@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { getHeader, HeaderRewriter, setHeader } from "../src/headers.ts";
+import { applySessionIdHeader, getHeader, HeaderRewriter, setHeader } from "../src/headers.ts";
 import type { ProviderHeaders } from "../src/types.ts";
 
 describe("setHeader", () => {
@@ -24,6 +24,37 @@ describe("setHeader", () => {
 	test("getHeader 大小写不敏感且跳过 null", () => {
 		assert.equal(getHeader({ "user-agent": null, "User-Agent": "ua" }, "USER-agent"), "ua");
 		assert.equal(getHeader({}, "x"), undefined);
+	});
+});
+
+describe("applySessionIdHeader", () => {
+	test("缺失时写入并返回摘要", () => {
+		const headers: ProviderHeaders = {};
+		assert.deepEqual(applySessionIdHeader(headers, "x-claude-code-session-id", "s1"), [
+			'x-claude-code-session-id: set to "s1"',
+		]);
+		assert.equal(headers["x-claude-code-session-id"], "s1");
+	});
+
+	test("大小写不同的旧值被覆盖，旧写法置 null", () => {
+		const headers: ProviderHeaders = { "X-Claude-Code-Session-Id": "old" };
+		assert.deepEqual(applySessionIdHeader(headers, "x-claude-code-session-id", "s2"), [
+			'x-claude-code-session-id: "old" → "s2"',
+		]);
+		assert.deepEqual(headers, { "X-Claude-Code-Session-Id": null, "x-claude-code-session-id": "s2" });
+	});
+
+	test("值相同不重复写入", () => {
+		const headers: ProviderHeaders = { "x-claude-code-session-id": "s3" };
+		assert.deepEqual(applySessionIdHeader(headers, "x-claude-code-session-id", "s3"), [
+			'x-claude-code-session-id: already "s3"',
+		]);
+	});
+
+	test("名字为空表示关闭该规则", () => {
+		const headers: ProviderHeaders = {};
+		assert.deepEqual(applySessionIdHeader(headers, "", "s4"), []);
+		assert.deepEqual(headers, {});
 	});
 });
 

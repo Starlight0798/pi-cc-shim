@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Send the minimal request that passes the relay's Claude Code fingerprint check, then drop one rule per variant to find which rule changed.
 #
-# Variants and the status expected while the relay's rules are unchanged (observed on anyrouter, 2026-09-18):
+# Variants and the status expected while the relay's rules are unchanged (observed on anyrouter; 2026-09-18, re-checked 2026-10-14):
 #   baseline     full minimal request                    200
 #   no-system    opener replaced by a plain sentence     503
 #   no-metadata  metadata removed                        503
 #   few-tools    only 2 Claude Code tool names           520
 #   model-1m     model carries a [1M] suffix             429
 #   no-beta      anthropic-beta header removed           400
+#   no-session   x-claude-code-session-id header removed 520   (rule added 2026-10-14)
 #
 # Usage:
 #   RELAY_API_KEY=sk-xxx scripts/probe-relay.sh            # run all variants
@@ -46,7 +47,7 @@ build_variant() {
 	local variant="$1"
 	local system="[{\"type\":\"text\",\"text\":\"$CC_SENTENCE\"}]"
 	local metadata=",\"metadata\":{\"user_id\":\"$USER_ID_ESC\"}"
-	local tools model="$MODEL" with_beta=1
+	local tools model="$MODEL" with_beta=1 with_session=1
 	tools="$(tools_json Agent Bash Edit Read)"
 	case "$variant" in
 		baseline) ;;
@@ -55,10 +56,11 @@ build_variant() {
 		few-tools) tools="$(tools_json Agent Bash)" ;;
 		model-1m) model="${MODEL}[1M]" ;;
 		no-beta) with_beta=0 ;;
-		*) echo "unknown variant: $variant (available: baseline no-system no-metadata few-tools model-1m no-beta)" >&2; return 2 ;;
+		no-session) with_session=0 ;;
+		*) echo "unknown variant: $variant (available: baseline no-system no-metadata few-tools model-1m no-beta no-session)" >&2; return 2 ;;
 	esac
-	printf '{"model":"%s","max_tokens":16,"stream":false,"system":%s,"messages":[{"role":"user","content":"Reply with exactly: pong"}],"tools":%s%s}\t%s' \
-		"$model" "$system" "$tools" "$metadata" "$with_beta"
+	printf '{"model":"%s","max_tokens":16,"stream":false,"system":%s,"messages":[{"role":"user","content":"Reply with exactly: pong"}],"tools":%s%s}\t%s\t%s' \
+		"$model" "$system" "$tools" "$metadata" "$with_beta" "$with_session"
 }
 
 expected_status() {
@@ -68,18 +70,19 @@ expected_status() {
 		few-tools) echo 520 ;;
 		model-1m) echo 429 ;;
 		no-beta) echo 400 ;;
+		no-session) echo 520 ;;
 	esac
 }
 
 probe() {
-	local variant="$1" built payload with_beta body code expected
+	local variant="$1" built payload with_beta with_session body code expected
 	built="$(build_variant "$variant")"
-	payload="${built%%$'\t'*}"
-	with_beta="${built##*$'\t'}"
+	IFS=$'\t' read -r payload with_beta with_session <<< "$built"
 	body="$(mktemp)"
 
 	local headers=(-H "content-type: application/json" -H "anthropic-version: 2023-06-01" -H "user-agent: claude-cli/2.1.274 (external, cli)" -H "x-app: cli")
 	[ "$with_beta" = 1 ] && headers+=(-H "anthropic-beta: $BETA")
+	[ "$with_session" = 1 ] && headers+=(-H "x-claude-code-session-id: $SESSION_ID")
 	if [ "$AUTH" = bearer ]; then headers+=(-H "authorization: Bearer $RELAY_API_KEY"); else headers+=(-H "x-api-key: $RELAY_API_KEY"); fi
 
 	code="$(curl -sS -o "$body" -w '%{http_code}' -X POST "$BASE_URL/v1/messages?beta=true" "${headers[@]}" --data "$payload" || echo 000)"
@@ -94,7 +97,7 @@ probe() {
 }
 
 if [ "$#" -eq 0 ]; then
-	set -- baseline no-system no-metadata few-tools model-1m no-beta
+	set -- baseline no-system no-metadata few-tools model-1m no-beta no-session
 fi
 echo "relay: $BASE_URL  model: $MODEL  auth: $AUTH"
 for variant in "$@"; do probe "$variant"; done

@@ -78,7 +78,21 @@ echo "== 4. 模型误调诱饵工具 Read（预期 toolResult 被改写成指向
 OUT_DECOY="$(run_pi "call-decoy" -e "$ROOT/extensions/cc-shim.ts")"
 echo "$OUT_DECOY" | tail -n 3
 
-echo "== 5. RPC 模式：命令、dump 落盘、状态记录"
+echo "== 5. 去掉 x-claude-code-session-id 头（预期被假 relay 拒绝）"
+cat >"$TMP/strip-session-id.ts" <<'TS'
+// Test-only extension: drop the header the shim just set, so the fake relay rejects the request
+export default function stripSessionId(pi: any): void {
+	pi.on("before_provider_headers", (event: any) => {
+		for (const key of Object.keys(event.headers)) {
+			if (key.toLowerCase() === "x-claude-code-session-id") event.headers[key] = null;
+		}
+	});
+}
+TS
+OUT_NOSID="$(run_pi "Reply with exactly: pong" -e "$ROOT/extensions/cc-shim.ts" -e "$TMP/strip-session-id.ts")"
+echo "$OUT_NOSID" | tail -n 3
+
+echo "== 6. RPC 模式：命令、dump 落盘、状态记录"
 OUT_RPC="$(PI_CODING_AGENT_DIR="$TMP" node "$ROOT/scripts/e2e-rpc.mjs" "$ROOT/extensions/cc-shim.ts" 2>&1 || true)"
 echo "$OUT_RPC"
 
@@ -89,6 +103,8 @@ STATUS=0
 if ! grep -q "pong" <<<"$OUT_ON"; then echo "FAIL: 加载 shim 后未得到 pong"; STATUS=1; fi
 if grep -q "pong" <<<"$OUT_OFF"; then echo "FAIL: 未加载 shim 也通过了，假 relay 校验未生效"; STATUS=1; fi
 if ! grep -q "pong" <<<"$OUT_DIR"; then echo "FAIL: 按包目录加载 shim 后未得到 pong"; STATUS=1; fi
+if grep -q "pong" <<<"$OUT_NOSID"; then echo "FAIL: 去掉 session-id 头后仍然通过，假 relay 的新校验未生效"; STATUS=1; fi
+if ! grep -q "x-claude-code-session-id" <<<"$OUT_NOSID"; then echo "FAIL: 输出里没有 session-id 头被拒的提示"; STATUS=1; fi
 if ! grep -q "placeholder injected by pi-cc-shim" <<<"$OUT_DECOY"; then echo "FAIL: 诱饵工具的 toolResult 未被改写"; STATUS=1; fi
 if ! grep -q 'Call `read` instead' <<<"$OUT_DECOY"; then echo "FAIL: 提示未指向 pi 的 read 工具"; STATUS=1; fi
 if ! grep -q "RPC e2e PASS" <<<"$OUT_RPC"; then echo "FAIL: RPC 场景未通过"; STATUS=1; fi

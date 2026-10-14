@@ -41,11 +41,18 @@ describe("loadConfig", () => {
 
 describe("mergeConfig", () => {
 	test("类型不符的字段保留默认值并警告", () => {
-		const { config, warnings } = mergeConfig({ toolNames: "Read", betas: [1], headers: { a: 1 }, enabled: "yes" });
+		const { config, warnings } = mergeConfig({
+			toolNames: "Read",
+			betas: [1],
+			headers: { a: 1 },
+			enabled: "yes",
+			sessionIdHeader: 1,
+		});
 		assert.deepEqual(config.toolNames, defaultConfig().toolNames);
 		assert.deepEqual(config.betas, defaultConfig().betas);
 		assert.equal(config.enabled, true);
-		assert.equal(warnings.length, 4);
+		assert.equal(config.sessionIdHeader, defaultConfig().sessionIdHeader);
+		assert.equal(warnings.length, 5);
 	});
 
 	test("未知字段给出警告但不影响其它字段", () => {
@@ -64,6 +71,12 @@ describe("mergeConfig", () => {
 		const { config, warnings } = mergeConfig({ headers: { "Anthropic-Beta": "x", "x-app": "cli" } });
 		assert.deepEqual(config.headers, { "x-app": "cli" });
 		assert.match(warnings[0] ?? "", /betas/);
+	});
+
+	test("sessionIdHeader 可以是空串（关闭该规则）", () => {
+		const { config, warnings } = mergeConfig({ sessionIdHeader: "" });
+		assert.equal(config.sessionIdHeader, "");
+		assert.deepEqual(warnings, []);
 	});
 
 	test("默认值每次都是新副本", () => {

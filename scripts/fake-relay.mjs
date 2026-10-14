@@ -36,6 +36,10 @@ function check(body, headers) {
 	if (/\[1m\]$/i.test(body.model ?? "")) return [429, "model 带 [1M] 后缀"];
 	const betas = String(headers["anthropic-beta"] ?? "").split(",").map((s) => s.trim());
 	if (!betas.includes(REQUIRED_BETA)) return [400, `anthropic-beta 缺少 ${REQUIRED_BETA}（当前 "${headers["anthropic-beta"] ?? ""}"）`];
+	const sessionId = headers["x-claude-code-session-id"];
+	if (typeof sessionId !== "string" || sessionId.length === 0) {
+		return [429, "缺少 x-claude-code-session-id 头"];
+	}
 	return [200, "ok"];
 }
 

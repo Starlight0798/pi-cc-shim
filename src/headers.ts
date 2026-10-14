@@ -23,6 +23,20 @@ export function getHeader(headers: ProviderHeaders, name: string): string | unde
 	return undefined;
 }
 
+/**
+ * Claude Code identifies the session with a header whose value is the same UUID it puts in metadata.user_id.session_id.
+ * The value is per session, so it cannot come from the static overrides in the config file.
+ * Returns the change summary, or nothing when the field is set to an empty name (rule off).
+ */
+export function applySessionIdHeader(headers: ProviderHeaders, name: string, sessionId: string): string[] {
+	if (name.length === 0) return [];
+	const before = getHeader(headers, name);
+	setHeader(headers, name, sessionId);
+	if (before === undefined) return [`${name}: set to "${sessionId}"`];
+	if (before === sessionId) return [`${name}: already "${sessionId}"`];
+	return [`${name}: "${before}" → "${sessionId}"`];
+}
+
 export class HeaderRewriter {
 	readonly #overrides: Readonly<Record<string, string>>;
 
