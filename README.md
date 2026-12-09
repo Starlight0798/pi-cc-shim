@@ -25,10 +25,10 @@ Some relays fingerprint the Anthropic Messages payload and answer `503` / `520` 
 
 - 🪪 **Claude Code identity** — prepends the Claude Code opener to `system[]` and sets `metadata.user_id` in Claude Code's format (`device_id` stable per machine, `session_id` per session)
 - 🧰 **Placeholder tools** — adds any missing `Agent` `Bash` `Edit` `Read` `Write` `Glob` `Grep` entries to `tools[]` as inert stubs whose descriptions point at pi's real tools
-- 🏷️ **Model & betas** — strips the `[1m]` suffix from `model` and declares 1M context through the `context-1m-2025-08-07` beta instead
+- 🏷️ **Model & betas** — strips the `[1m]` suffix from `model` and declares 1M context through the `context-1m-2025-08-07` beta instead; a profile carries it in the `anthropic-beta` header
 - 📡 **Headers** — sends `User-Agent: claude-cli/…`, `x-app: cli` and `x-claude-code-session-id` (the session UUID Claude Code also puts in `metadata.user_id.session_id`); auth headers are never touched
 - 🎯 **Scoped** — only `anthropic-messages` providers that match your config are rewritten; an `openai-responses` provider on the same host is left alone
-- 🧠 **Self-healing tool calls** — if the model calls a stub tool, the "not found" error is rewritten into "use `read` instead" so it recovers on the next step
+- 🧠 **Self-healing tool calls** — if the model calls a stub tool, the "not found" error is rewritten into "use `read` instead" so it recovers on the next step (generic rules only: a profile sends real Claude Code tools, never stubs)
 - 🧊 **Cache-friendly** — never adds `cache_control`; pi's own prompt-cache breakpoints stay intact
 
 ## 📦 Install
@@ -109,7 +109,7 @@ Optional `~/.pi/agent/pi-cc-shim.json`. Each relay check maps to one field, so y
 | `sessionIdHeader`  | Header set to the session UUID on every request; empty string disables it                         |
 | `toolNames`        | Tool names that must be present in`tools[]`; missing ones are stubbed                           |
 | `headers`          | Request headers to set; replaces the default object. Put`anthropic-beta` in `betas`, not here |
-| `betas`            | Appended to`payload.betas`                                                                      |
+| `betas`            | Appended to`payload.betas`, or merged into the captured `anthropic-beta` header when a profile is set |
 | `stripModelSuffix` | Remove a trailing`[1m]` from `model`                                                          |
 | `decoyToolHints`   | Rewrite the error when the model calls a stub tool                                                |
 
@@ -139,16 +139,26 @@ What a profile replaces:
 | headers         | The captured identity headers are applied; a header written in the config file wins, the field defaults do not |
 | `system`        | Replaced by the captured blocks, so pi's own prompt never reaches the relay                                     |
 | `tools`         | Replaced by the captured definitions: names, descriptions and JSON schemas are Claude Code's                    |
-| `payload.betas` | Removed; the captured beta list travels only in the `anthropic-beta` header                                     |
+| `payload.betas` | Removed; the captured list plus any configured `betas` (and `context-1m` for a `[1m]` model) travel in the `anthropic-beta` header |
 
 Because the outbound tools are Claude Code's, every tool call comes back with a Claude Code name. `Read`, `Write`,
-`Bash`, `Edit`, `WebFetch` and `WebSearch` are translated back to `read`, `write`, `bash`, the `edit` tool this
+`Bash`, `Edit`, `WebFetch` and `WebSearch` are translated back to `read`, `write`, `bash`, `cc_edit`, the tool this
 extension registers from the captured schema, `fetch_content` and `web_search`, including their arguments
 (`file_path` → `path`, and pi-only names are dropped because pi's schema would reject them). A name without a pi
 counterpart is left alone, so pi reports an unknown tool instead of silently routing the call somewhere else.
 
+`Edit` is registered as `cc_edit` on purpose: a tool named `edit` would shadow pi's own and packages such as
+`pi-hashline-edit-pro` remove `edit` from the active set at `session_start`, which would leave Claude Code's `Edit`
+unroutable.
+
 Selecting an id that is not on disk stops pi at startup with the list of available profiles: a typo must not fall back
 to the generic rules while looking active.
+
+A profile replaces the whole system prompt and tool list, so pi's own features are not sent: `AGENTS.md`/`CLAUDE.md`,
+skills, the working-directory block, project context, and every extension or MCP tool (`replace`, `grep`,
+`ask_user_question`, ...). The model only sees Claude Code's 25 tools; `Read`/`Write`/`Bash`/`Edit` still work through
+the mapping above. Use the profile when the relay checks the wire shape, and the generic rules when pi's own tools
+matter more than the exact fingerprint.
 
 ## 🕹️ Commands
 
@@ -185,7 +195,7 @@ pnpm check   # tsc --noEmit + node --test
 pnpm e2e     # fake relay + real pi process, fully offline
 ```
 
-`scripts/fake-relay.mjs` mirrors the relay's checks. `scripts/e2e.sh` verifies rejection without the shim, success with it, stub-tool hint rewriting, and the RPC-mode commands and dump.
+`scripts/fake-relay.mjs` mirrors the relay's checks. `scripts/e2e.sh` verifies rejection without the shim, success with it, stub-tool hint rewriting, `cc_edit` still running when a package prunes `edit` from the active tools (profile mode), and the RPC-mode commands and dump.
 
 ## License
 
