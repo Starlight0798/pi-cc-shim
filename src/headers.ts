@@ -37,7 +37,7 @@ export function applySessionIdHeader(headers: ProviderHeaders, name: string, ses
 	return [`${name}: "${before}" → "${sessionId}"`];
 }
 
-/** The beta that unlocks a 1M context window; Claude Code sends it per model, pi sends it for every [1m] model */
+/** The beta that unlocks a 1M context window; the shim adds it for every model id with a [1m] suffix */
 export const CONTEXT_1M_BETA = "context-1m-2025-08-07";
 
 /**

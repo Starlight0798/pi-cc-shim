@@ -66,6 +66,27 @@ describe("translateArguments", () => {
 		});
 	});
 
+	test("Bash 把 Claude Code 的毫秒超时换算成秒，并按 600 秒封顶", () => {
+		assert.deepEqual(translateArguments("Bash", { command: "sleep 1", timeout: 120_000 }), {
+			command: "sleep 1",
+			timeout: 120,
+		});
+		assert.deepEqual(translateArguments("Bash", { command: "sleep 1", timeout: 900_000 }), {
+			command: "sleep 1",
+			timeout: 600,
+		});
+	});
+
+	test("WebSearch 的域名过滤拼进查询而不是丢掉", () => {
+		const translated = translateArguments("WebSearch", {
+			query: "pi coding agent",
+			allowed_domains: ["example.com"],
+			blocked_domains: ["spam.example"],
+		});
+		assert.equal(translated?.query, "pi coding agent site:example.com -site:spam.example");
+		assert.equal(translateArguments("WebSearch", { query: "pi" })?.query, "pi");
+	});
+
 	test("缺少必填参数时返回 undefined", () => {
 		assert.equal(translateArguments("Read", {}), undefined);
 	});

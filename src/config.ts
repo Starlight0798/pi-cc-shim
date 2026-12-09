@@ -44,7 +44,7 @@ const DEFAULTS: ShimConfig = {
 		"User-Agent": "claude-cli/2.1.274 (external, cli)",
 		"x-app": "cli",
 	},
-	betas: ["context-1m-2025-08-07"],
+	betas: [],
 	stripModelSuffix: true,
 	decoyToolHints: true,
 };

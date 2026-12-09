@@ -179,7 +179,7 @@ describe("PayloadRewriter", () => {
 		};
 		const snapshot = structuredClone(original);
 
-		const rewriter = createPayloadRewriter(defaultConfig());
+		const rewriter = createPayloadRewriter({ ...defaultConfig(), betas: ["context-1m-2025-08-07"] });
 		const { payload, summaries } = rewriter.rewrite(original, ctx);
 
 		assert.deepEqual(original, snapshot, "入参不能被修改");
@@ -195,6 +195,13 @@ describe("PayloadRewriter", () => {
 		assert.equal(payload.max_tokens, 100);
 		assert.equal(summaries.length, 5);
 		assert.deepEqual(rewriter.ruleNames, ["model", "system", "tools", "metadata", "betas"]);
+	});
+
+	test("默认配置不再无条件注入 1M beta", () => {
+		const rewriter = createPayloadRewriter(defaultConfig());
+		const { payload } = rewriter.rewrite({ model: "claude-sonnet-5" }, ctx);
+		assert.equal(payload.betas, undefined);
+		assert.ok(!rewriter.ruleNames.includes("betas"));
 	});
 
 	test("关闭对应开关后规则不进链", () => {

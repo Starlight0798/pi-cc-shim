@@ -34,6 +34,24 @@ function pick(args: Record<string, unknown>, keys: readonly string[]): Record<st
 	return kept;
 }
 
+/** Claude Code's Bash timeout is milliseconds; it caps foreground commands at 600000 ms */
+const CC_BASH_TIMEOUT_MAX_MS = 600_000;
+const MILLISECONDS_PER_SECOND = 1_000;
+
+function domainList(value: unknown): string[] {
+	if (!Array.isArray(value)) return [];
+	return value.filter((item): item is string => typeof item === "string" && item.length > 0);
+}
+
+/** Claude Code's search filters have no pi parameter, so keep them in the query instead of dropping them */
+function withDomainFilters(query: string, allowed: unknown, blocked: unknown): string {
+	const filters = [
+		...domainList(allowed).map((domain) => `site:${domain}`),
+		...domainList(blocked).map((domain) => `-site:${domain}`),
+	];
+	return filters.length === 0 ? query : `${query} ${filters.join(" ")}`;
+}
+
 /**
  * Claude Code arguments → pi arguments for one wire name. Claude Code sends parameters pi does not have (Read's
  * `offset`, Bash's `description`, Grep's output switches); those are dropped, which is the only lossless choice because
@@ -52,9 +70,15 @@ export function translateArguments(wireName: string, args: Record<string, unknow
 			return { path: filePath, content };
 		}
 		case "Bash": {
-			const { command } = args;
+			const { command, timeout } = args;
 			if (typeof command !== "string") return undefined;
-			return { command, ...pick(args, ["timeout"]) };
+			// pi reads seconds and Claude Code sends milliseconds: passing the value through turned CC's
+			// 2-minute default into 33 hours. Clamp to CC's own 600000 ms ceiling.
+			const seconds =
+				typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0
+					? Math.min(timeout / MILLISECONDS_PER_SECOND, CC_BASH_TIMEOUT_MAX_MS / MILLISECONDS_PER_SECOND)
+					: undefined;
+			return { command, ...(seconds === undefined ? {} : { timeout: seconds }) };
 		}
 		case "WebFetch": {
 			const { url } = args;
@@ -62,8 +86,8 @@ export function translateArguments(wireName: string, args: Record<string, unknow
 			return { url, ...pick(args, ["prompt"]) };
 		}
 		case "WebSearch": {
-			const { query } = args;
-			return typeof query === "string" ? { query } : undefined;
+			const { query, allowed_domains: allowed, blocked_domains: blocked } = args;
+			return typeof query === "string" ? { query: withDomainFilters(query, allowed, blocked) } : undefined;
 		}
 		default:
 			return undefined;

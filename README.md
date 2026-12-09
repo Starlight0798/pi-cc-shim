@@ -93,7 +93,7 @@ Optional `~/.pi/agent/pi-cc-shim.json`. Each relay check maps to one field, so y
     "User-Agent": "claude-cli/2.1.274 (external, cli)",
     "x-app": "cli"
   },
-  "betas": ["context-1m-2025-08-07"],
+  "betas": [],
   "stripModelSuffix": true,
   "decoyToolHints": true
 }
@@ -109,7 +109,7 @@ Optional `~/.pi/agent/pi-cc-shim.json`. Each relay check maps to one field, so y
 | `sessionIdHeader`  | Header set to the session UUID on every request; empty string disables it                         |
 | `toolNames`        | Tool names that must be present in`tools[]`; missing ones are stubbed                           |
 | `headers`          | Request headers to set; replaces the default object. Put`anthropic-beta` in `betas`, not here |
-| `betas`            | Appended to`payload.betas`, or merged into the captured `anthropic-beta` header when a profile is set |
+| `betas`            | Extra betas appended to `payload.betas`, or merged into the captured `anthropic-beta` header when a profile is set; a `[1m]` model gets `context-1m` either way |
 | `stripModelSuffix` | Remove a trailing`[1m]` from `model`                                                          |
 | `decoyToolHints`   | Rewrite the error when the model calls a stub tool                                                |
 
@@ -144,7 +144,7 @@ What a profile replaces:
 Because the outbound tools are Claude Code's, every tool call comes back with a Claude Code name. `Read`, `Write`,
 `Bash`, `Edit`, `WebFetch` and `WebSearch` are translated back to `read`, `write`, `bash`, `cc_edit`, the tool this
 extension registers from the captured schema, `fetch_content` and `web_search`, including their arguments
-(`file_path` → `path`, and pi-only names are dropped because pi's schema would reject them). A name without a pi
+(`file_path` → `path`; pi-only names are dropped because pi's schema would reject them; Bash's millisecond `timeout` becomes seconds capped at 600, and WebSearch's domain filters are appended to the query as `site:` / `-site:`). A name without a pi
 counterpart is left alone, so pi reports an unknown tool instead of silently routing the call somewhere else.
 
 `Edit` is registered as `cc_edit` on purpose: a tool named `edit` would shadow pi's own and packages such as
