@@ -2,7 +2,7 @@ import type { ShimConfig } from "./config.ts";
 import { buildUserId } from "./identity.ts";
 import { MODEL_1M_SUFFIX } from "./model-id.ts";
 import { isRecord, type AnthropicPayload, type TextBlock, type ToolDefinition } from "./types.ts";
-import { EXTRA_TOOL_PREFIX } from "./tools.ts";
+import { EXTRA_TOOL_PREFIX, wireHistoryArguments } from "./tools.ts";
 import { appendPromptBlocks } from "./prompt.ts";
 import type { EffectiveWire } from "./wire.ts";
 
@@ -268,12 +268,17 @@ export function rewriteHistoryToolNames(
 		let changed = false;
 		const content = message.content.map((block) => {
 			if (!isRecord(block) || block.type !== "tool_use" || typeof block.name !== "string") return block;
-			if (declared.has(block.name)) return block;
+			if (declared.has(block.name) || block.name.startsWith(EXTRA_TOOL_PREFIX)) return block;
 			const wireName = names.get(block.name) ?? `${EXTRA_TOOL_PREFIX}${block.name}`;
 			if (wireName === block.name) return block;
+			// A name this extension mapped has pi-shaped arguments (Read's path, Bash's seconds); rewrite them into the
+			// Claude Code shape so the model's own past calls stay valid under the declared schema. An injected extra
+			// keeps its arguments: its wire schema is the pi tool's own.
+			const input =
+				names.has(block.name) && isRecord(block.input) ? wireHistoryArguments(block.name, block.input) : undefined;
 			changed = true;
 			rewritten += 1;
-			return { ...block, name: wireName };
+			return { ...block, name: wireName, ...(input === undefined ? {} : { input }) };
 		});
 		return changed ? { ...message, content } : message;
 	});

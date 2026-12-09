@@ -295,6 +295,28 @@ describe("rewriteHistoryToolNames", () => {
 		assert.equal(block?.name, "mcp__pi__acp_status");
 	});
 
+	test("已经带前缀的历史名字不会被二次加前缀", () => {
+		const payload: AnthropicPayload = { messages: [{ role: "assistant", content: [{ type: "tool_use", id: "u1", name: "mcp__pi__compress", input: {} }] }] };
+		const out = rewriteHistoryToolNames(payload, declared, names);
+		assert.equal(out.rewritten, 0);
+		assert.equal(out.payload, payload);
+	});
+
+	test("映射回 Claude Code 名字时同时把参数换回线上形状", () => {
+		const payload: AnthropicPayload = {
+			messages: [
+				{
+					role: "assistant",
+					content: [{ type: "tool_use", id: "u1", name: "read", input: { path: "/tmp/a", offset: 2 } }],
+				},
+			],
+		};
+		const out = rewriteHistoryToolNames(payload, declared, new Map([["read", "Read"]]));
+		const block = (out.payload.messages?.[0] as { content: { name?: string; input?: unknown }[] }).content[0];
+		assert.equal(block?.name, "Read");
+		assert.deepEqual(block?.input, { file_path: "/tmp/a", offset: 2 });
+	});
+
 	test("没有命中时返回同一个对象", () => {
 		const payload: AnthropicPayload = { messages: [{ role: "user", content: "hi" }] };
 		const out = rewriteHistoryToolNames(payload, declared, names);

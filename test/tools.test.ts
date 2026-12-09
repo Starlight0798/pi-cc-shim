@@ -10,6 +10,7 @@ import {
 	selectExtraTools,
 	retargetToolCalls,
 	translateArguments,
+	wireHistoryArguments,
 	type PiToolInfo,
 } from "../src/tools.ts";
 
@@ -97,6 +98,36 @@ describe("translateArguments", () => {
 
 	test("缺少必填参数时返回 undefined", () => {
 		assert.equal(translateArguments("Read", {}), undefined);
+	});
+});
+
+describe("wireHistoryArguments", () => {
+	test("Read 和 Write 把 path 换回 file_path，保留 Read 的窗口参数", () => {
+		assert.deepEqual(wireHistoryArguments("read", { path: "/tmp/a", offset: 2, limit: 5 }), {
+			file_path: "/tmp/a",
+			offset: 2,
+			limit: 5,
+		});
+		assert.deepEqual(wireHistoryArguments("write", { path: "/tmp/a", content: "x" }), {
+			file_path: "/tmp/a",
+			content: "x",
+		});
+	});
+
+	test("Bash 把 pi 的秒换回 Claude Code 的毫秒并封顶", () => {
+		assert.deepEqual(wireHistoryArguments("bash", { command: "sleep 1", timeout: 120 }), {
+			command: "sleep 1",
+			timeout: 120_000,
+		});
+		assert.deepEqual(wireHistoryArguments("bash", { command: "sleep 1", timeout: 900 }), {
+			command: "sleep 1",
+			timeout: 600_000,
+		});
+	});
+
+	test("cc_edit 与注入的扩展工具不改参数", () => {
+		assert.equal(wireHistoryArguments("cc_edit", { file_path: "/tmp/a", old_string: "a", new_string: "b" }), undefined);
+		assert.equal(wireHistoryArguments("compress", { range: "1-2" }), undefined);
 	});
 });
 

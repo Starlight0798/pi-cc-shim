@@ -173,6 +173,41 @@ export function translateArguments(wireName: string, args: Record<string, unknow
 }
 
 /**
+ * The inverse of `translateArguments` for the history: pi's stored call must be renamed back to its Claude Code name,
+ * and its arguments must be shaped the way that tool's schema expects. Without this, the model reads its own past
+ * `Read` as `{path}` while the declared schema says `file_path`, and a past `Bash` timeout in seconds where the schema
+ * says milliseconds. `cc_edit` already receives Claude Code's own arguments, so it needs no inverse.
+ */
+export function wireHistoryArguments(
+	piName: string,
+	args: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+	switch (piName) {
+		case "read": {
+			const { path: filePath } = args;
+			if (typeof filePath !== "string") return undefined;
+			return { file_path: filePath, ...pick(args, ["offset", "limit"]) };
+		}
+		case "write": {
+			const { path: filePath, content } = args;
+			if (typeof filePath !== "string") return undefined;
+			return { file_path: filePath, content };
+		}
+		case "bash": {
+			const { command, timeout } = args;
+			if (typeof command !== "string") return undefined;
+			const milliseconds =
+				typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0
+					? Math.min(timeout * MILLISECONDS_PER_SECOND, CC_BASH_TIMEOUT_MAX_MS)
+					: undefined;
+			return { command, ...(milliseconds === undefined ? {} : { timeout: milliseconds }) };
+		}
+		default:
+			return undefined;
+	}
+}
+
+/**
  * Rename and re-argument Claude Code tool calls back into pi calls; undefined when nothing changed.
  * `message_end` runs before pi executes the calls, so the rewritten call is what actually runs.
  */
