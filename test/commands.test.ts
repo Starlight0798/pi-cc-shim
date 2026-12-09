@@ -11,7 +11,7 @@ function makeDeps(): CommandDeps {
 	const config = defaultConfig();
 	return {
 		state: createSessionState(true),
-		loaded: { config, warnings: [], source: "defaults" },
+		loaded: { config, warnings: [], headerOverrides: {}, source: "defaults" },
 		paths: resolvePaths("/agent"),
 		matcher: new TargetMatcher(config),
 		dump: new DumpRecorder("/agent/logs/cc-shim-last.json", () => {}),

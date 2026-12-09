@@ -174,15 +174,22 @@ function mergeHeaders(
 	}
 	return { ...merged, ...overrides };
 }
-
-/** Resolve the configured profile into concrete overrides; a missing profile id yields undefined (no profile rules) */
-export function resolveWire(config: ShimConfig): EffectiveWire | undefined {
+/**
+ * Resolve the configured profile into concrete overrides; a missing profile id yields undefined (no profile rules).
+ *
+ * `headerOverrides` must be the headers the user wrote in the config file, not `config.headers`: that field carries the
+ * generic defaults (a 2.1.274 user-agent), and merging those over the profile would send a version the profile is not.
+ */
+export function resolveWire(
+	config: ShimConfig,
+	headerOverrides: Readonly<Record<string, string>> = {},
+): EffectiveWire | undefined {
 	if (config.profile.length === 0) return undefined;
 	const profile = resolveProfile(config.profile);
 	if (!profile) return undefined;
 	return {
 		profile,
-		headers: mergeHeaders(profile.headers, config.headers),
+		headers: mergeHeaders(profile.headers, headerOverrides),
 		betas: profile.betas,
 		preferred: { ...DEFAULT_TOOL_ALIASES, ...config.toolAliases },
 	};

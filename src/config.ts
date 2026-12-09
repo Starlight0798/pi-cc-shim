@@ -118,6 +118,8 @@ function accepts(kind: FieldKind, value: unknown): boolean {
 export interface MergeResult {
 	config: ShimConfig;
 	warnings: string[];
+	/** Headers exactly as written in the file; the profile merge uses these, never the field defaults */
+	headerOverrides: Record<string, string>;
 }
 
 /** Merge user JSON onto the defaults; mistyped fields keep their default and produce a warning, so a bad config never disables the extension */
@@ -126,8 +128,10 @@ export function mergeConfig(raw: unknown): MergeResult {
 	const warnings: string[] = [];
 	if (!isRecord(raw)) {
 		warnings.push("config root is not a JSON object, using all defaults");
-		return { config, warnings };
+		return { config, warnings, headerOverrides: {} };
 	}
+	// Captured before the validation loop so a mistyped headers field cannot leak the defaults into the profile merge.
+	const headerOverrides: Record<string, string> = accepts("stringMap", raw.headers) ? { ...(raw.headers as Record<string, string>) } : {};
 
 	const target = config as unknown as Record<string, unknown>;
 	for (const [key, kind] of Object.entries(FIELD_KINDS) as [keyof ShimConfig, FieldKind][]) {
@@ -151,9 +155,12 @@ export function mergeConfig(raw: unknown): MergeResult {
 	const betaHeader = Object.keys(config.headers).find((name) => name.toLowerCase() === "anthropic-beta");
 	if (betaHeader !== undefined) {
 		delete config.headers[betaHeader];
+		for (const name of Object.keys(headerOverrides)) {
+			if (name.toLowerCase() === "anthropic-beta") delete headerOverrides[name];
+		}
 		warnings.push(`${betaHeader} in headers ignored, use the betas field instead`);
 	}
-	return { config, warnings };
+	return { config, warnings, headerOverrides };
 }
 
 export interface LoadedConfig extends MergeResult {
@@ -172,7 +179,7 @@ export function loadConfig(filePath: string, read: FileReader = readUtf8): Loade
 	} catch (error) {
 		const code = (error as NodeJS.ErrnoException).code;
 		const warnings = code === "ENOENT" ? [] : [`failed to read ${filePath}: ${String(error)}`];
-		return { config: defaultConfig(), warnings, source: "defaults" };
+		return { config: defaultConfig(), warnings, headerOverrides: {}, source: "defaults" };
 	}
 
 	let raw: unknown;
@@ -182,6 +189,7 @@ export function loadConfig(filePath: string, read: FileReader = readUtf8): Loade
 		return {
 			config: defaultConfig(),
 			warnings: [`${filePath} is not valid JSON: ${(error as Error).message}`],
+			headerOverrides: {},
 			source: "defaults",
 		};
 	}

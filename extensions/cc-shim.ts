@@ -37,7 +37,7 @@ export default function ccShim(pi: ExtensionAPI): void {
 
 	const state = createSessionState(config.enabled);
 	const matcher = new TargetMatcher(config);
-	const wire = resolveWire(config);
+	const wire = resolveWire(config, loaded.headerOverrides);
 	const rewriter = createPayloadRewriter(config, wire);
 	const headerRewriter = new HeaderRewriter(wire?.headers ?? config.headers);
 	const dump = new DumpRecorder(paths.dumpFile);

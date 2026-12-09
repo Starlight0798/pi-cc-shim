@@ -24,7 +24,7 @@ interface Subcommand {
 export function formatStatus(deps: CommandDeps, model: ModelLike | undefined): string {
 	const { state, loaded, paths } = deps;
 	const match = deps.matcher.evaluate(model, state.enabled);
-	const wire = resolveWire(loaded.config);
+	const wire = resolveWire(loaded.config, loaded.headerOverrides);
 	const lines: string[] = [
 		`🛂 pi-cc-shim ${match.matched ? "🟢 active" : "⚪ inactive"}: ${describeMatch(match)}`,
 		`🤖 Model: ${model ? `${model.provider} / ${model.id} (${model.api}, ${model.baseUrl})` : "none selected"}`,

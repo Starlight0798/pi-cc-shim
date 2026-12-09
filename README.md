@@ -124,6 +124,8 @@ against a loopback listener. Measured against 4router, such a relay compares thr
 three:
 
 - `headers`: `user-agent`, `x-app`, the `x-stainless-*` versions and `anthropic-beta`, set with the captured values.
+  A header written in the config file replaces the profile's value (case-insensitively); the field defaults do not, or the
+  generic `user-agent` would silently outvote the profile.
 - `payload.betas`: replaced by the captured list instead of extended, because the header is derived from it.
 - `tools[].name`: every outbound name is renamed into the captured allowlist, and the decoy stubs are dropped.
 

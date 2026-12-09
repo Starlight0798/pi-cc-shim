@@ -62,11 +62,18 @@ describe("resolveWire", () => {
 		assert.equal(resolveWire(config), undefined);
 	});
 
-	test("配置里的 headers 覆盖 profile 的默认值，大小写不敏感", () => {
-		const config = { ...defaultConfig(), profile: CLAUDE_CODE_2_1_337.id, headers: { "User-Agent": "custom/1.0" } };
-		const wire = resolveWire(config);
+	test("文件里写的 headers 覆盖 profile 默认值，大小写不敏感", () => {
+		const config = { ...defaultConfig(), profile: CLAUDE_CODE_2_1_337.id };
+		const wire = resolveWire(config, { "user-agent": "custom/1.0" });
 		const userAgent = Object.entries(wire!.headers).filter(([name]) => name.toLowerCase() === "user-agent");
-		assert.deepEqual(userAgent, [["User-Agent", "custom/1.0"]]);
+		assert.deepEqual(userAgent.map(([, value]) => value), ["custom/1.0"]);
+	});
+
+	// 字段默认值里的 user-agent 是通用规则的版本号；它一旦盖掉 profile，发出去的版本就不是 profile 声称的那个
+	test("headers 字段的默认值不参与 profile 合并", () => {
+		const config = { ...defaultConfig(), profile: CLAUDE_CODE_2_1_337.id };
+		assert.equal(config.headers["User-Agent"], "claude-cli/2.1.274 (external, cli)");
+		assert.equal(resolveWire(config)?.headers["User-Agent"], CLAUDE_CODE_2_1_337.headers["User-Agent"]);
 	});
 
 	test("toolAliases 覆盖内置中文名映射", () => {
