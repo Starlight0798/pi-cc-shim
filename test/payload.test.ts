@@ -3,12 +3,15 @@ import { describe, test } from "node:test";
 import { defaultConfig } from "../src/config.ts";
 import {
 	addedToolNames,
+	appendExtraTools,
 	betasRule,
 	buildDecoyTool,
 	createPayloadRewriter,
 	decoyToolsRule,
 	metadataRule,
 	PayloadRewriter,
+	namespaceForeignTools,
+	rewriteHistoryToolNames,
 	stripModelSuffixRule,
 	suggestAlternative,
 	systemPromptRule,
@@ -227,5 +230,104 @@ describe("addedToolNames", () => {
 		const after = { tools: [tool("read"), tool("Read"), tool("Glob")] };
 		assert.deepEqual(addedToolNames(before, after), ["Read", "Glob"]);
 		assert.deepEqual(addedToolNames({}, {}), []);
+	});
+});
+
+describe("appendExtraTools", () => {
+	test("追加在捕获工具之后，且不改动入参", () => {
+		const original: AnthropicPayload = { tools: [tool("Read")] };
+		const out = appendExtraTools(original, [tool("mcp__pi__compress")]);
+		assert.deepEqual(out.payload.tools?.map((t) => t.name), ["Read", "mcp__pi__compress"]);
+		assert.deepEqual(original.tools?.map((t) => t.name), ["Read"]);
+		assert.match(out.summary ?? "", /mcp__pi__compress/);
+	});
+
+	test("没有额外工具时原样返回", () => {
+		const original: AnthropicPayload = { tools: [tool("Read")] };
+		const out = appendExtraTools(original, []);
+		assert.equal(out.payload, original);
+		assert.equal(out.summary, undefined);
+	});
+
+	test("与已有工具重名时报错，而不是发出两份同名定义", () => {
+		assert.throws(() => appendExtraTools({ tools: [tool("Read")] }, [tool("Read")]), /would be sent twice/);
+	});
+});
+
+describe("rewriteHistoryToolNames", () => {
+	const declared = new Set(["Read"]);
+	const names = new Map([["compress", "mcp__pi__compress"]]);
+
+	test("历史里的 tool_use 改成线上名字，其余块不动", () => {
+		const payload: AnthropicPayload = {
+			messages: [
+				{ role: "user", content: "hi" },
+				{
+					role: "assistant",
+					content: [
+						{ type: "text", text: "ok" },
+						{ type: "tool_use", id: "u1", name: "compress", input: {} },
+					],
+				},
+				{ role: "user", content: [{ type: "tool_result", tool_use_id: "u1", content: "done" }] },
+			],
+		};
+		const out = rewriteHistoryToolNames(payload, declared, names);
+		assert.equal(out.rewritten, 1);
+		const before = (payload.messages?.[1] as { content: { name?: string }[] }).content;
+		const after = (out.payload.messages?.[1] as { content: { name?: string }[] }).content;
+		assert.equal(after[1]?.name, "mcp__pi__compress");
+		assert.equal(before[1]?.name, "compress", "入参不能被修改");
+		assert.equal(after[0]?.name, undefined, "文本块原样保留");
+	});
+
+	test("线上名单已声明的名字原样保留", () => {
+		const payload: AnthropicPayload = { messages: [{ role: "assistant", content: [{ type: "tool_use", id: "u1", name: "Read", input: {} }] }] };
+		const out = rewriteHistoryToolNames(payload, declared, names);
+		assert.equal(out.rewritten, 0);
+		assert.equal(out.payload, payload);
+	});
+
+	test("注入进来的未知名字挂上前缀，而不是原样发出", () => {
+		const payload: AnthropicPayload = { messages: [{ role: "assistant", content: [{ type: "tool_use", id: "u1", name: "acp_status", input: {} }] }] };
+		const out = rewriteHistoryToolNames(payload, declared, names);
+		const block = (out.payload.messages?.[0] as { content: { name?: string }[] }).content[0];
+		assert.equal(block?.name, "mcp__pi__acp_status");
+	});
+
+	test("没有命中时返回同一个对象", () => {
+		const payload: AnthropicPayload = { messages: [{ role: "user", content: "hi" }] };
+		const out = rewriteHistoryToolNames(payload, declared, names);
+		assert.equal(out.payload, payload);
+		assert.equal(out.rewritten, 0);
+	});
+
+	test("没有 messages 时安全返回", () => {
+		const payload: AnthropicPayload = { model: "m" };
+		assert.equal(rewriteHistoryToolNames(payload, declared, names).rewritten, 0);
+	});
+});
+
+describe("namespaceForeignTools", () => {
+	const declared = new Set(["Read", "Write"]);
+
+	test("只给捕获名单之外的名字加前缀", () => {
+		const payload: AnthropicPayload = { tools: [tool("Read"), tool("compress"), tool("mcp__pi__probe")] };
+		const out = namespaceForeignTools(payload, declared);
+		assert.deepEqual(out.payload.tools?.map((item) => item.name), ["Read", "mcp__pi__compress", "mcp__pi__probe"]);
+		assert.match(out.summary ?? "", /namespaced 1 injected tool/);
+		assert.equal(payload.tools?.[1]?.name, "compress", "入参不能被修改");
+	});
+
+	test("全部合规时不产生新对象", () => {
+		const payload: AnthropicPayload = { tools: [tool("Read"), tool("mcp__pi__probe")] };
+		const out = namespaceForeignTools(payload, declared);
+		assert.equal(out.payload, payload);
+		assert.equal(out.summary, undefined);
+	});
+
+	test("没有 tools 时安全返回", () => {
+		const payload: AnthropicPayload = { model: "m" };
+		assert.equal(namespaceForeignTools(payload, declared).payload, payload);
 	});
 });

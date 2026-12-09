@@ -13,10 +13,10 @@ import { applySessionIdHeader, HeaderRewriter, mergeBetaHeader } from "../src/he
 import { localDeviceId } from "../src/identity.ts";
 import { has1mSuffix } from "../src/model-id.ts";
 import { describeMatch, TargetMatcher } from "../src/matcher.ts";
-import { addedToolNames, createPayloadRewriter } from "../src/payload.ts";
+import { addedToolNames, appendExtraTools, createPayloadRewriter, namespaceForeignTools, rewriteHistoryToolNames } from "../src/payload.ts";
 import { buildDecoyHint, extractHttpStatus, isRelayRejection, rejectionAdvice } from "../src/safeguards.ts";
 import { createSessionState, resetSessionState } from "../src/state.ts";
-import { applyExactStringEdit, editParameters, retargetToolCalls } from "../src/tools.ts";
+import { applyExactStringEdit, editParameters, type ExtraTools, PI_TO_WIRE, retargetToolCalls, selectExtraTools } from "../src/tools.ts";
 import { isRecord, type AnthropicPayload, type ModelLike } from "../src/types.ts";
 import { resolveWire } from "../src/wire.ts";
 
@@ -98,6 +98,50 @@ export default function ccShim(pi: ExtensionAPI): void {
 		dump.captureHeaders(event.headers);
 	});
 
+	/** The pi tools this request carries beyond the captured list, and the wire name each one travels under */
+	const offerExtras = (): ExtraTools => {
+		if (wire === undefined || config.profileExtras === "none") return { tools: [], names: new Map() };
+		const active = new Set(pi.getActiveTools());
+		return selectExtraTools(
+			pi.getAllTools().filter((tool) => active.has(tool.name)),
+			config.profileExtras,
+			wire.profile.tools.map((tool) => tool.name),
+		);
+	};
+
+	/** pi tool name → the name it travels under here: a captured Claude Code name, or mcp__pi__<name> for an extra */
+	const wireNamesFor = (extras: ExtraTools): ReadonlyMap<string, string> => {
+		if (wire === undefined) return new Map();
+		const declared = new Set(wire.profile.tools.map((tool) => tool.name));
+		const names = new Map<string, string>(Object.entries(PI_TO_WIRE).filter(([, wireName]) => declared.has(wireName)));
+		for (const [piName, wireName] of extras.names) names.set(piName, wireName);
+		return names;
+	};
+
+	/**
+	 * A profile sends Claude Code's list, which none of pi's own tools appear in, so every request appends the active
+	 * ones under their wire names and history calls are renamed to match: a tool_use that says `compress` would name a
+	 * tool the list never declared, and the relay has never seen that in a Claude Code session.
+	 */
+	const offerPiTools = (
+		payload: AnthropicPayload,
+		extras: ExtraTools,
+		names: ReadonlyMap<string, string>,
+		summaries: string[],
+	): AnthropicPayload => {
+		if (wire === undefined) return payload;
+		const declared = new Set(wire.profile.tools.map((tool) => tool.name));
+		const appended = appendExtraTools(payload, extras.tools);
+		if (appended.summary !== undefined) summaries.push(appended.summary);
+		// An extension may append its own declarations to the payload (billion-context does): the relay refuses any name
+		// outside the profile and mcp__pi__*, so whatever is still foreign gets namespaced before it ships.
+		const namespaced = namespaceForeignTools(appended.payload, declared);
+		if (namespaced.summary !== undefined) summaries.push(namespaced.summary);
+		const history = rewriteHistoryToolNames(namespaced.payload, declared, names);
+		if (history.rewritten > 0) summaries.push(`history: renamed ${history.rewritten} tool_use blocks to their wire names`);
+		return history.payload;
+	};
+
 	pi.on("before_provider_request", (event, ctx) => {
 		const match = evaluate(ctx);
 		const model = toModelLike(ctx.model);
@@ -110,15 +154,18 @@ export default function ccShim(pi: ExtensionAPI): void {
 		}
 
 		const before = event.payload as AnthropicPayload;
+		const extras = offerExtras();
+		const names = wireNamesFor(extras);
 		const rewritten = rewriter.rewrite(before, {
 			deviceId,
 			sessionId: ctx.sessionManager.getSessionId(),
+			promptNames: names,
 		});
 		const summaries = [...rewritten.summaries];
 		// Only the generic rules append stubs; a profile replaces the whole list, and its real CC names must never be
 		// mistaken for decoys or a failing Bash/Read would have its error replaced by a "use another tool" hint
 		state.decoyNames = wire === undefined ? new Set(addedToolNames(before, rewritten.payload)) : new Set();
-		const payload = rewritten.payload;
+		const payload = offerPiTools(rewritten.payload, extras, names, summaries);
 		summaries.push(...headerSummaries);
 		state.lastInjection = { at: now(), model: model?.id ?? "?", summaries };
 

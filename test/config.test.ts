@@ -93,3 +93,23 @@ describe("resolvePaths", () => {
 		assert.equal(paths.dumpFile, "/home/u/.pi/agent/logs/cc-shim-last.json");
 	});
 });
+
+describe("profileExtras", () => {
+	test("默认把 pi 的工具以 mcp__pi__ 前缀带上", () => {
+		assert.equal(defaultConfig().profileExtras, "mcp");
+	});
+
+	test("接受三个合法值", () => {
+		for (const value of ["none", "mcp", "all"]) {
+			const { config, warnings } = mergeConfig({ profileExtras: value });
+			assert.equal(config.profileExtras, value);
+			assert.deepEqual(warnings, []);
+		}
+	});
+
+	test("非法值保留默认并警告", () => {
+		const { config, warnings } = mergeConfig({ profileExtras: "everything" });
+		assert.equal(config.profileExtras, "mcp");
+		assert.match(warnings[0] ?? "", /profileExtras/);
+	});
+});

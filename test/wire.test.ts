@@ -54,8 +54,8 @@ describe("resolveWire", () => {
 });
 
 describe("profile payload rules", () => {
-	test("system 和 tools 被捕获内容整体替换，pi 自己的提示词和工具不再出现", () => {
-		const config = { ...defaultConfig(), profile: PROFILE };
+	test("profilePrompt: replace 时 system 和 tools 被捕获内容整体替换，pi 自己的提示词和工具不再出现", () => {
+		const config = { ...defaultConfig(), profile: PROFILE, profilePrompt: "replace" as const };
 		const wire = resolveWire(config);
 		assert.ok(wire);
 		const payload: AnthropicPayload = {

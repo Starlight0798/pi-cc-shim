@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isRecord } from "./types.ts";
+import { isRecord, PROFILE_EXTRAS, PROFILE_PROMPTS, type ProfileExtras, type ProfilePrompt } from "./types.ts";
 import { profileIds, resolveProfile } from "./wire.ts";
 
 /**
@@ -30,6 +30,13 @@ export interface ShimConfig {
 	stripModelSuffix: boolean;
 	/** When the model calls a decoy tool, rewrite "not found" into a hint pointing at the real tool */
 	decoyToolHints: boolean;
+	/**
+	 * How pi's own tools ride along once a profile replaces the captured list: none keeps the list untouched,
+	 * mcp renames them to mcp__pi__<name>, all keeps the pi names. Only pi tools the list cannot carry are sent.
+	 */
+	profileExtras: ProfileExtras;
+	/** Keep pi's own system prompt (AGENTS.md, skills, extension guidance) after the captured blocks, or drop it */
+	profilePrompt: ProfilePrompt;
 }
 
 const DEFAULTS: ShimConfig = {
@@ -47,6 +54,8 @@ const DEFAULTS: ShimConfig = {
 	betas: [],
 	stripModelSuffix: true,
 	decoyToolHints: true,
+	profileExtras: "mcp",
+	profilePrompt: "append",
 };
 
 /** Returns a fresh copy each time so callers cannot accidentally mutate the shared defaults */
@@ -74,7 +83,7 @@ export function resolvePaths(agentDir: string): ShimPaths {
 // Validation: table-driven; a new field only needs one entry in FIELD_KINDS
 // ---------------------------------------------------------------------------
 
-type FieldKind = "boolean" | "string" | "string[]" | "stringMap";
+type FieldKind = "boolean" | "string" | "string[]" | "stringMap" | "profileExtras" | "profilePrompt";
 
 const FIELD_KINDS: Record<keyof ShimConfig, FieldKind> = {
 	profile: "string",
@@ -88,6 +97,8 @@ const FIELD_KINDS: Record<keyof ShimConfig, FieldKind> = {
 	betas: "string[]",
 	stripModelSuffix: "boolean",
 	decoyToolHints: "boolean",
+	profileExtras: "profileExtras",
+	profilePrompt: "profilePrompt",
 };
 
 const KIND_TEXT: Record<FieldKind, string> = {
@@ -95,6 +106,8 @@ const KIND_TEXT: Record<FieldKind, string> = {
 	string: "a string",
 	"string[]": "an array of strings",
 	stringMap: "an object of string values",
+	profileExtras: `one of ${PROFILE_EXTRAS.join(", ")}`,
+	profilePrompt: `one of ${PROFILE_PROMPTS.join(", ")}`,
 };
 
 
@@ -108,6 +121,10 @@ function accepts(kind: FieldKind, value: unknown): boolean {
 			return Array.isArray(value) && value.every((item) => typeof item === "string");
 		case "stringMap":
 			return isRecord(value) && Object.values(value).every((item) => typeof item === "string");
+		case "profileExtras":
+			return typeof value === "string" && PROFILE_EXTRAS.some((extra) => extra === value);
+		case "profilePrompt":
+			return typeof value === "string" && PROFILE_PROMPTS.some((prompt) => prompt === value);
 	}
 }
 

@@ -29,6 +29,7 @@ Some relays fingerprint the Anthropic Messages payload and answer `503` / `520` 
 - 📡 **Headers** — sends `User-Agent: claude-cli/…`, `x-app: cli` and `x-claude-code-session-id` (the session UUID Claude Code also puts in `metadata.user_id.session_id`); auth headers are never touched
 - 🎯 **Scoped** — only `anthropic-messages` providers that match your config are rewritten; an `openai-responses` provider on the same host is left alone
 - 🧠 **Self-healing tool calls** — if the model calls a stub tool, the "not found" error is rewritten into "use `read` instead" so it recovers on the next step (generic rules only: a profile sends real Claude Code tools, never stubs)
+- 🧩 **Extensions stay usable in profile mode** — pi's prompt (AGENTS.md, skills, extension guidance) is appended after Claude Code's captured blocks, and every active tool a pi extension registers is appended to Claude Code's list as `mcp__pi__<name>` (its own schema, renamed back in history), so `replace`, `grep`, `ask_user_question`, `compress`, … keep working next to `Read`/`Bash`; `profilePrompt: "replace"` and `profileExtras: "none"` restore the exact captured fingerprint
 - 🧊 **Cache-friendly** — never adds `cache_control`; pi's own prompt-cache breakpoints stay intact
 
 ## 📦 Install
@@ -102,6 +103,8 @@ Optional `~/.pi/agent/pi-cc-shim.json`. Each relay check maps to one field, so y
 | Field                | Description                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------------- |
 | `profile`          | Send the wire shape captured from one real Claude Code version, see below; empty keeps the generic rules           |
+| `profileExtras`    | In profile mode, which pi tools are appended to Claude Code's list: `"mcp"` (default, sent as `mcp__pi__<name>`), `"all"` (own names, fails on a collision with a Claude Code name) or `"none"` (the exact captured list) |
+| `profilePrompt`    | In profile mode, where pi's own prompt goes: `"append"` (default, after Claude Code's captured blocks) or `"replace"` (the captured blocks alone) |
 | `enabled`          | Master switch                                                                                     |
 | `providers`        | Exact provider keys from`models.json` to target; use it to narrow the scope                     |
 | `baseUrlPatterns`  | Fallback match:`baseUrl` contains any of these substrings                                       |
@@ -137,7 +140,7 @@ What a profile replaces:
 | Part            | Behaviour                                                                                                     |
 | --------------- | ------------------------------------------------------------------------------------------------------------- |
 | headers         | The captured identity headers are applied; a header written in the config file wins, the field defaults do not |
-| `system`        | Replaced by the captured blocks, so pi's own prompt never reaches the relay                                     |
+| `system`        | Claude Code's captured blocks come first, then pi's own prompt, so `AGENTS.md`/`CLAUDE.md`, skills and extension guidance still reach the model; `profilePrompt: "replace"` drops pi's part |
 | `tools`         | Replaced by the captured definitions: names, descriptions and JSON schemas are Claude Code's                    |
 | `payload.betas` | Removed; the captured list plus any configured `betas` (and `context-1m` for a `[1m]` model) travel in the `anthropic-beta` header |
 
@@ -154,11 +157,9 @@ unroutable.
 Selecting an id that is not on disk stops pi at startup with the list of available profiles: a typo must not fall back
 to the generic rules while looking active.
 
-A profile replaces the whole system prompt and tool list, so pi's own features are not sent: `AGENTS.md`/`CLAUDE.md`,
-skills, the working-directory block, project context, and every extension or MCP tool (`replace`, `grep`,
-`ask_user_question`, ...). The model only sees Claude Code's 25 tools; `Read`/`Write`/`Bash`/`Edit` still work through
-the mapping above. Use the profile when the relay checks the wire shape, and the generic rules when pi's own tools
-matter more than the exact fingerprint.
+In the default `append` mode pi's prompt follows the captured blocks as additional `system` entries: `AGENTS.md`/`CLAUDE.md`, skills, the working-directory block and project context still reach the relay, and backticked or bulleted tool names inside it (`read`, `bash`, `compress`, …) are translated to the wire names they map to (`Read`, `Bash`, `mcp__pi__compress`). The appended blocks carry no `cache_control`, so the captured breakpoints stay the only ones. The tool list is Claude Code's 25 tools plus, in the default `mcp` mode, every active extension tool, namespaced as `mcp__pi__<name>` with the extension's own schema. pi executes those calls normally once history renames them back, so the rest of this package's tooling keeps working. Built-in pi tools that Claude Code already covers (`read`, `bash`, `write`, `edit`, `cc_edit`, `fetch_content`, …) are not duplicated, and a tool whose `exposure` is not `direct` or `model-only` is skipped because another tool reaches it.
+
+A relay that validates `tools[]` exactly may reject the appended extras; set `profileExtras: "none"` for the exact fingerprint, and use `"all"` only when no extension tool shares a Claude Code name. Tool inputs and outputs still run through pi, so its own guards (path resolution, bash timeouts, user approval) apply to extra tools exactly as they do without a profile.
 
 ## 🕹️ Commands
 
@@ -195,7 +196,7 @@ pnpm check   # tsc --noEmit + node --test
 pnpm e2e     # fake relay + real pi process, fully offline
 ```
 
-`scripts/fake-relay.mjs` mirrors the relay's checks. `scripts/e2e.sh` verifies rejection without the shim, success with it, stub-tool hint rewriting, `cc_edit` still running when a package prunes `edit` from the active tools (profile mode), and the RPC-mode commands and dump.
+`scripts/fake-relay.mjs` mirrors the relay's checks. `scripts/e2e.sh` verifies rejection without the shim, success with it, stub-tool hint rewriting, `cc_edit` still running when a package prunes `edit` from the active tools (profile mode), a profile session that appends an extension tool as `mcp__pi__probe_extra`, calls it and renames the call in history, a profile session whose extension appends to pi's prompt (4 `system` blocks, the marker at index 3, no extra `cache_control`), and the RPC-mode commands and dump. `FAKE_RELAY_DUMP=<file>` records every request body it accepted for inspection.
 
 ## License
 

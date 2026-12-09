@@ -8,7 +8,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
-import { isRecord } from "./types.ts";
+import { isRecord, type ProfileExtras, type ToolDefinition } from "./types.ts";
 
 /** Claude Code name → pi tool. Edit runs `cc_edit`, the tool this extension registers from the captured schema. */
 const WIRE_TO_PI: Readonly<Record<string, string>> = {
@@ -20,10 +20,88 @@ const WIRE_TO_PI: Readonly<Record<string, string>> = {
 	WebSearch: "web_search",
 };
 
-/** The pi tool that runs `wireName`, but only while it is actually available in this session */
+/**
+ * pi tool → the wire name its history must carry. `edit` and `cc_edit` both stand in for Claude Code's Edit: a session
+ * that switched to a profile mid-way carries pi names from the requests before it, so both spellings appear in history.
+ */
+export const PI_TO_WIRE: Readonly<Record<string, string>> = {
+	read: "Read",
+	write: "Write",
+	bash: "Bash",
+	edit: "Edit",
+	cc_edit: "Edit",
+	fetch_content: "WebFetch",
+	web_search: "WebSearch",
+};
+
+/**
+ * Claude Code exposes a user's MCP tools as mcp__<server>__<tool>, so pi's own tools ride under a server-looking prefix
+ * instead of a shape a real client never sends. The suffix is the pi tool name, which is what the call is routed back to.
+ */
+export const EXTRA_TOOL_PREFIX = "mcp__pi__";
+
+/**
+ * The slice of pi's ToolInfo that decides what rides along: pi keeps a tool's schema under `parameters`, the wire
+ * expects it under input_schema, and `exposure` says whether a tool is declared to the model at all.
+ */
+export interface PiToolInfo {
+	readonly name: string;
+	readonly description: string;
+	readonly parameters: unknown;
+	readonly exposure: string;
+}
+
+/** The exposures pi declares to the model; codemode and deferred tools are reached through another tool, hidden ones never */
+const DECLARED_EXPOSURES: readonly string[] = ["direct", "model-only"];
+
+/** The pi tools a profile's captured list cannot carry, renamed to their wire names; names maps pi name → wire name */
+export interface ExtraTools {
+	readonly tools: ToolDefinition[];
+	readonly names: ReadonlyMap<string, string>;
+}
+
+/**
+ * pi's tools minus the ones a Claude Code name already reaches: those arrive as Read/Write/Bash/Edit/WebFetch/WebSearch
+ * and piToolFor routes them back, so sending them twice would offer two ways to do one thing.
+ * `mcp` renames to mcp__pi__<name>, the shape pi itself uses for an MCP server; `all` keeps the pi name and refuses
+ * one the captured list already uses.
+ */
+export function selectExtraTools(
+	piTools: readonly PiToolInfo[],
+	mode: ProfileExtras,
+	capturedNames: readonly string[],
+): ExtraTools {
+	const tools: ToolDefinition[] = [];
+	const names = new Map<string, string>();
+	if (mode === "none") return { tools, names };
+
+	const captured = new Set(capturedNames);
+	for (const tool of piTools) {
+		if (typeof tool.name !== "string" || tool.name.length === 0) {
+			throw new Error("cc-shim: a pi tool arrived without a name, so it cannot be offered to the model");
+		}
+		if (!DECLARED_EXPOSURES.includes(tool.exposure)) continue;
+		if (PI_TO_WIRE[tool.name] !== undefined) continue;
+		if (typeof tool.description !== "string" || !isRecord(tool.parameters)) {
+			throw new Error(`cc-shim: pi tool ${tool.name} has no description or parameter schema to send`);
+		}
+		const wireName = mode === "mcp" ? `${EXTRA_TOOL_PREFIX}${tool.name}` : tool.name;
+		if (captured.has(wireName)) {
+			throw new Error(`cc-shim: pi tool ${tool.name} would be sent as ${wireName}, which the profile already carries`);
+		}
+		tools.push({ name: wireName, description: tool.description, input_schema: tool.parameters });
+		names.set(tool.name, wireName);
+	}
+	return { tools, names };
+}
+
+/** The pi tool that runs `wireName`: a Claude Code name only while the tool is active here, a prefixed name always */
 export function piToolFor(wireName: string, active: readonly string[]): string | undefined {
 	const piName = WIRE_TO_PI[wireName];
-	return piName !== undefined && active.includes(piName) ? piName : undefined;
+	if (piName !== undefined) return active.includes(piName) ? piName : undefined;
+	// The prefix is ours alone, so its suffix names the tool the extension injected; pi decides whether it exists
+	if (!wireName.startsWith(EXTRA_TOOL_PREFIX)) return undefined;
+	return wireName.slice(EXTRA_TOOL_PREFIX.length);
 }
 
 function pick(args: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {

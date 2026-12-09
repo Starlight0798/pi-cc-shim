@@ -3,7 +3,15 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { applyExactStringEdit, editParameters, retargetToolCalls, translateArguments } from "../src/tools.ts";
+import {
+	applyExactStringEdit,
+	editParameters,
+	piToolFor,
+	selectExtraTools,
+	retargetToolCalls,
+	translateArguments,
+	type PiToolInfo,
+} from "../src/tools.ts";
 
 interface CallBlock {
 	type: string;
@@ -149,5 +157,70 @@ describe("applyExactStringEdit", () => {
 
 	test("参数类型不对时明确报错", async () => {
 		await assert.rejects(() => applyExactStringEdit({ file_path: 1, old_string: "a", new_string: "b" }), /as strings/);
+	});
+});
+
+describe("selectExtraTools", () => {
+	const piTool = (name: string, extra: Partial<PiToolInfo> = {}): PiToolInfo => ({
+		name,
+		description: `${name} tool`,
+		parameters: { type: "object", properties: { path: { type: "string" } } },
+		exposure: "direct",
+		...extra,
+	});
+
+	test("mcp 模式加前缀，并把 parameters 放到 input_schema", () => {
+		const { tools, names } = selectExtraTools([piTool("compress")], "mcp", ["Read", "Edit"]);
+		assert.deepEqual(tools, [
+			{
+				name: "mcp__pi__compress",
+				description: "compress tool",
+				input_schema: { type: "object", properties: { path: { type: "string" } } },
+			},
+		]);
+		assert.deepEqual([...names], [["compress", "mcp__pi__compress"]]);
+	});
+
+	test("已经有 Claude Code 名字的工具不重复发送", () => {
+		const pool = [piTool("read"), piTool("bash"), piTool("fetch_content"), piTool("todo")];
+		assert.deepEqual(selectExtraTools(pool, "mcp", []).tools.map((t) => t.name), ["mcp__pi__todo"]);
+	});
+
+	test("只发送真的声明给模型的 exposure", () => {
+		const pool = ["direct", "model-only", "codemode", "deferred", "hidden"].map((exposure, index) =>
+			piTool(`t${index}`, { exposure }),
+		);
+		assert.deepEqual(selectExtraTools(pool, "mcp", []).tools.map((t) => t.name), ["mcp__pi__t0", "mcp__pi__t1"]);
+	});
+
+	test("all 模式保留 pi 名字，撞上捕获名单就报错", () => {
+		assert.deepEqual(selectExtraTools([piTool("compress")], "all", ["Read"]).tools.map((t) => t.name), ["compress"]);
+		assert.throws(() => selectExtraTools([piTool("TodoWrite")], "all", ["TodoWrite"]), /the profile already carries/);
+	});
+
+	test("none 模式什么都不发", () => {
+		const { tools, names } = selectExtraTools([piTool("compress")], "none", []);
+		assert.deepEqual(tools, []);
+		assert.equal(names.size, 0);
+	});
+
+	test("缺名字或 schema 时失败，而不是发一个残缺定义", () => {
+		assert.throws(() => selectExtraTools([piTool("", {})], "mcp", []), /without a name/);
+		assert.throws(() => selectExtraTools([piTool("x", { parameters: "nope" })], "mcp", []), /no description or parameter schema/);
+	});
+});
+
+describe("piToolFor", () => {
+	test("Claude Code 名字按当前启用的工具路由", () => {
+		assert.equal(piToolFor("Read", ["read"]), "read");
+		assert.equal(piToolFor("Edit", ["cc_edit"]), "cc_edit");
+		assert.equal(piToolFor("Read", ["bash"]), undefined);
+	});
+
+	test("额外工具靠前缀换回 pi 名字，不是 pi 的服务器前缀一律不认", () => {
+		assert.equal(piToolFor("mcp__pi__compress", ["compress"]), "compress");
+		// 前缀只有本扩展会加，后缀就是工具本名：不在本次会话里也让 pi 自己报“没有这个工具”，而不是报一串线上名
+		assert.equal(piToolFor("mcp__pi__compress", ["read"]), "compress");
+		assert.equal(piToolFor("mcp__other__x", ["x"]), undefined);
 	});
 });

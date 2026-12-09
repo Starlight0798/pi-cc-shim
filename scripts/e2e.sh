@@ -128,6 +128,33 @@ echo "== 7. RPC 模式：命令、dump 落盘、状态记录"
 OUT_RPC="$(PI_CODING_AGENT_DIR="$TMP" node "$ROOT/scripts/e2e-rpc.mjs" "$ROOT/extensions/cc-shim.ts" 2>&1 || true)"
 echo "$OUT_RPC"
 
+echo "== 8. profile 模式：扩展注册的 pi 工具仍能被模型调用（mcp__pi__ 前缀下发，历史同名）"
+cat >"$TMP/probe-extra.ts" <<'TS'
+// Test-only extension: a pi tool Claude Code's own list has no slot for, so the profile path has to carry it as an extra
+export default function probeExtra(pi: any): void {
+	pi.registerTool({
+		name: "probe_extra",
+		label: "Probe Extra",
+		description: "Test-only tool that reports it ran.",
+		parameters: { type: "object", properties: {}, additionalProperties: false },
+		execute: async () => ({ content: [{ type: "text", text: "probe ran" }], details: {} }),
+	});
+}
+TS
+OUT_EXTRA="$(PI_CODING_AGENT_DIR="$PROFILE_DIR" pi -p --no-session --offline -ne -ns -np -nc "call-extra" \
+	-e "$ROOT/extensions/cc-shim.ts" -e "$TMP/probe-extra.ts" </dev/null 2>&1 || true)"
+echo "$OUT_EXTRA" | tail -n 3
+
+echo "== 9. profile 模式：pi 的提示词跟在被捕获的系统块后面，且不额外占用 cache 断点"
+cat >"$TMP/append-prompt.ts" <<'TS'
+// Test-only extension: the shape every skill/AGENTS.md injection takes, appended to pi's prompt for the run
+export default function appendPrompt(pi: any): void {
+	pi.on("before_agent_start", (event: any) => ({ systemPrompt: `${event.systemPrompt}\n\npi-prompt-marker` }));
+}
+TS
+OUT_PROMPT="$(PI_CODING_AGENT_DIR="$PROFILE_DIR" pi -p --no-session --offline -ne -ns -np -nc "say pong" \
+	-e "$ROOT/extensions/cc-shim.ts" -e "$TMP/append-prompt.ts" </dev/null 2>&1 || true)"
+echo "$OUT_PROMPT" | tail -n 3
 echo "== relay 日志"
 cat "$RELAY_LOG"
 
@@ -142,6 +169,13 @@ if ! grep -q 'Call `read` instead' <<<"$OUT_DECOY"; then echo "FAIL: 提示未�
 if ! grep -q "1 replacement" <<<"$OUT_PROFILE"; then echo "FAIL: profile 模式下 Claude Code 的 Edit 未执行（可能被下游扩展剔除）"; STATUS=1; fi
 if [ "$(cat "$EDIT_TARGET")" != "world" ]; then echo "FAIL: profile 模式下 Edit 没有改写文件"; STATUS=1; fi
 if ! grep -q "] 200 ok" "$TMP/relay-profile.log"; then echo "FAIL: profile 模式的请求未被假 relay 接受"; STATUS=1; fi
+if ! grep -q "probe ran" <<<"$OUT_EXTRA"; then echo "FAIL: profile 模式下扩展工具没有被模型调起来"; STATUS=1; fi
+if ! grep -q "extras=mcp__pi__probe_extra" "$TMP/relay-profile.log"; then echo "FAIL: profile 请求里没把扩展工具以 mcp__pi__ 前缀下发"; STATUS=1; fi
+if ! grep -q "history=mcp__pi__probe_extra" "$TMP/relay-profile.log"; then echo "FAIL: 历史里的 tool_use 没有改写成 mcp__pi__ 名字"; STATUS=1; fi
+if ! grep -q "system_blocks=4 prompt_marker=3 system_cache=2" "$TMP/relay-profile.log"; then
+	echo "FAIL: pi 的提示词没有作为第 4 个系统块追加在捕获块之后，或额外带了 cache_control"
+	STATUS=1
+fi
 if ! grep -q "RPC e2e PASS" <<<"$OUT_RPC"; then echo "FAIL: RPC 场景未通过"; STATUS=1; fi
 if ! grep -q "] 200 ok" "$RELAY_LOG"; then echo "FAIL: relay 日志里没有 200"; STATUS=1; fi
 [ "$STATUS" -eq 0 ] && echo "PASS"

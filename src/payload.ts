@@ -2,6 +2,8 @@ import type { ShimConfig } from "./config.ts";
 import { buildUserId } from "./identity.ts";
 import { MODEL_1M_SUFFIX } from "./model-id.ts";
 import { isRecord, type AnthropicPayload, type TextBlock, type ToolDefinition } from "./types.ts";
+import { EXTRA_TOOL_PREFIX } from "./tools.ts";
+import { appendPromptBlocks } from "./prompt.ts";
 import type { EffectiveWire } from "./wire.ts";
 
 /**
@@ -12,6 +14,8 @@ import type { EffectiveWire } from "./wire.ts";
 export interface RewriteContext {
 	deviceId: string;
 	sessionId: string;
+	/** pi tool name → the name this request sends it under; the appended prompt renames the tools it mentions */
+	promptNames?: ReadonlyMap<string, string>;
 }
 
 export interface RuleResult {
@@ -173,6 +177,27 @@ export function replaceSystemRule(blocks: readonly TextBlock[]): PayloadRule {
 	};
 }
 
+/**
+ * Keep the captured blocks first and append pi's own prompt behind them: the relay fingerprints the opener, while
+ * AGENTS.md, skills and extension guidance only exist in pi's prompt. Tool names in that text are renamed to the wire
+ * names, so the model is never told to call a tool this request does not carry.
+ */
+export function appendSystemRule(captured: readonly TextBlock[]): PayloadRule {
+	return {
+		name: "system",
+		apply(payload, ctx) {
+			const own = normalizeSystem(payload.system);
+			const appended = appendPromptBlocks(own, captured, ctx.promptNames ?? new Map());
+			if (appended.length === 0) return { payload };
+			const chars = appended.reduce((total, block) => total + block.text.length, 0);
+			return {
+				payload: { ...payload, system: [...captured.map((block) => ({ ...block })), ...appended] },
+				summary: `system: kept ${captured.length} captured Claude Code blocks and appended pi's prompt (${appended.length} blocks, ${chars} chars)`,
+			};
+		},
+	};
+}
+
 /** Swap pi's tools for the captured definitions; names, descriptions and schemas all come from the capture */
 export function replaceToolsRule(tools: readonly ToolDefinition[]): PayloadRule {
 	return {
@@ -184,6 +209,75 @@ export function replaceToolsRule(tools: readonly ToolDefinition[]): PayloadRule 
 			};
 		},
 	};
+}
+
+// ---------------------------------------------------------------------------
+// extras: pi's own tools ride along the captured list, renamed so the model can call them
+// ---------------------------------------------------------------------------
+
+/**
+ * Append the pi tools the captured list has no Claude Code name for. A name already in the list is a wiring error:
+ * the model would see one tool twice and the relay gets a list it has never been sent.
+ */
+export function appendExtraTools(payload: AnthropicPayload, extras: readonly ToolDefinition[]): RuleResult {
+	if (extras.length === 0) return { payload };
+	const existing = Array.isArray(payload.tools) ? payload.tools : [];
+	const present = new Set(existing.map((tool) => tool.name));
+	for (const tool of extras) {
+		if (present.has(tool.name)) throw new Error(`cc-shim: tool ${tool.name} would be sent twice`);
+	}
+	return {
+		payload: { ...payload, tools: [...existing, ...extras.map((tool) => ({ ...tool }))] },
+		summary: `tools: appended pi tools ${extras.map((tool) => tool.name).join(", ")}`,
+	};
+}
+
+/**
+ * The relay only accepts the captured Claude Code names plus `mcp__pi__*`; an extension that injects its own tool
+ * declarations into the payload (billion-context adds `compress`, `acp_status`, …) would otherwise ship a bare name and
+ * get the whole request refused as a third-party client. Namespacing keeps the tool reachable: pi strips the prefix
+ * back off before executing, so the call lands where it did before a profile was on.
+ */
+export function namespaceForeignTools(payload: AnthropicPayload, declared: ReadonlySet<string>): RuleResult {
+	const tools = payload.tools;
+	if (!Array.isArray(tools)) return { payload };
+	let prefixed = 0;
+	const next = tools.map((tool) => {
+		if (declared.has(tool.name) || tool.name.startsWith(EXTRA_TOOL_PREFIX)) return tool;
+		prefixed += 1;
+		return { ...tool, name: `${EXTRA_TOOL_PREFIX}${tool.name}` };
+	});
+	return prefixed === 0 ? { payload } : { payload: { ...payload, tools: next }, summary: `tools: namespaced ${prefixed} injected tool(s) as ${EXTRA_TOOL_PREFIX}*` };
+}
+
+/**
+ * History still calls tools by the name pi ran them under (read, compress) while the wire list now carries Claude Code
+ * names (Read) and mcp__pi__<name>: a tool_use the relay has never seen in that position. A name the captured list
+ * declares is left alone; everything else resolves through `names`, or as an injected tool under the pi prefix.
+ * Only the messages whose tool_use actually changes are cloned.
+ */
+export function rewriteHistoryToolNames(
+	payload: AnthropicPayload,
+	declared: ReadonlySet<string>,
+	names: ReadonlyMap<string, string>,
+): { payload: AnthropicPayload; rewritten: number } {
+	if (!Array.isArray(payload.messages)) return { payload, rewritten: 0 };
+	let rewritten = 0;
+	const messages = payload.messages.map((message) => {
+		if (!isRecord(message) || !Array.isArray(message.content)) return message;
+		let changed = false;
+		const content = message.content.map((block) => {
+			if (!isRecord(block) || block.type !== "tool_use" || typeof block.name !== "string") return block;
+			if (declared.has(block.name)) return block;
+			const wireName = names.get(block.name) ?? `${EXTRA_TOOL_PREFIX}${block.name}`;
+			if (wireName === block.name) return block;
+			changed = true;
+			rewritten += 1;
+			return { ...block, name: wireName };
+		});
+		return changed ? { ...message, content } : message;
+	});
+	return rewritten === 0 ? { payload, rewritten: 0 } : { payload: { ...payload, messages }, rewritten };
 }
 // ---------------------------------------------------------------------------
 // betas: appended after the betas pi computed itself; the SDK turns them into the anthropic-beta header
@@ -248,7 +342,7 @@ export function createPayloadRewriter(config: ShimConfig, wire?: EffectiveWire):
 	const rules: PayloadRule[] = [];
 	if (config.stripModelSuffix) rules.push(stripModelSuffixRule);
 	if (wire !== undefined) {
-		rules.push(replaceSystemRule(wire.profile.system));
+		rules.push(config.profilePrompt === "append" ? appendSystemRule(wire.profile.system) : replaceSystemRule(wire.profile.system));
 		rules.push(replaceToolsRule(wire.profile.tools));
 	} else {
 		if (config.systemPrompt.length > 0) rules.push(systemPromptRule(config.systemPrompt));
