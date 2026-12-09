@@ -21,11 +21,16 @@ export interface SessionState {
 	lastInjection?: InjectionRecord;
 	/** Stub tool names this extension appended to the last request, used to detect stray model calls */
 	decoyNames: ReadonlySet<string>;
+	/**
+	 * Whether the most recent provider request was rewritten. Response-side rewrites (decoy hints, Claude Code tool
+	 * names) only make sense for a request this extension shaped, so a request it skipped must clear this flag.
+	 */
+	lastRequestRewritten: boolean;
 	alertedStatus?: number;
 }
 
 export function createSessionState(enabled: boolean): SessionState {
-	return { enabled, decoyNames: new Set() };
+	return { enabled, decoyNames: new Set(), lastRequestRewritten: false };
 }
 
 export function resetSessionState(state: SessionState, enabled: boolean): void {
@@ -33,5 +38,6 @@ export function resetSessionState(state: SessionState, enabled: boolean): void {
 	state.lastStatus = undefined;
 	state.lastInjection = undefined;
 	state.decoyNames = new Set();
+	state.lastRequestRewritten = false;
 	state.alertedStatus = undefined;
 }

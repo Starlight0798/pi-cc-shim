@@ -149,9 +149,15 @@ export default function ccShim(pi: ExtensionAPI): void {
 		pendingHeaderSummaries = [];
 
 		if (!match.matched || !isRecord(event.payload)) {
+			// A skipped request must also disable the response-side rewrites: its tool calls were not shaped by this
+			// extension, so a stale decoy name or a Claude Code tool name must not be applied to its results.
+			state.lastRequestRewritten = false;
+			state.decoyNames = new Set();
 			dump.captureRequest({ model, applied: false, matchReason: describeMatch(match), summaries: [], payload: event.payload });
 			return undefined;
 		}
+
+		state.lastRequestRewritten = true;
 
 		const before = event.payload as AnthropicPayload;
 		const extras = offerExtras();
@@ -199,6 +205,7 @@ export default function ccShim(pi: ExtensionAPI): void {
 		}
 
 		if (
+			state.lastRequestRewritten &&
 			config.decoyToolHints &&
 			message.role === "toolResult" &&
 			message.isError &&
@@ -209,7 +216,7 @@ export default function ccShim(pi: ExtensionAPI): void {
 		}
 		// A profile sends Claude Code's tool list, so genuine CC names have to be routed back. The generic rules only
 		// append stubs, and a stub call must stay a stub call: executing it would hide the hint the stub exists for.
-		if (wire !== undefined && message.role === "assistant") {
+		if (state.lastRequestRewritten && wire !== undefined && message.role === "assistant") {
 			const retargeted = retargetToolCalls(message, pi.getActiveTools());
 			if (retargeted !== undefined) return { message: retargeted };
 		}
