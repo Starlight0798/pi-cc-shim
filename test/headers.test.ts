@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { applySessionIdHeader, getHeader, HeaderRewriter, setHeader } from "../src/headers.ts";
+import { applySessionIdHeader, getHeader, HeaderRewriter, mergeBetaHeader, setHeader } from "../src/headers.ts";
 import type { ProviderHeaders } from "../src/types.ts";
 
 describe("setHeader", () => {
@@ -75,5 +75,33 @@ describe("HeaderRewriter", () => {
 		const summaries = rewriter.apply(headers);
 		assert.deepEqual(headers, { "User-Agent": "ua", "x-app": "cli" });
 		assert.deepEqual(summaries, ['User-Agent: set to "ua"', 'x-app: set to "cli"']);
+	});
+});
+
+describe("mergeBetaHeader", () => {
+	test("把配置里的 beta 并进 profile 的 anthropic-beta 头，保留原有顺序", () => {
+		const headers: ProviderHeaders = { "anthropic-beta": "claude-code-20250219,interleaved-thinking-2025-05-14" };
+		const summaries = mergeBetaHeader(headers, ["context-1m-2025-08-07"], false);
+		assert.equal(getHeader(headers, "anthropic-beta"), "claude-code-20250219,interleaved-thinking-2025-05-14,context-1m-2025-08-07");
+		assert.deepEqual(summaries, ["anthropic-beta: added context-1m-2025-08-07"]);
+	});
+
+	test("1M 模型即使 betas 为空也补上 context-1m", () => {
+		const headers: ProviderHeaders = { "anthropic-beta": "claude-code-20250219" };
+		mergeBetaHeader(headers, [], true);
+		assert.equal(getHeader(headers, "anthropic-beta"), "claude-code-20250219,context-1m-2025-08-07");
+	});
+
+	test("已有的 beta 不重复，且摘要如实说明", () => {
+		const headers: ProviderHeaders = { "anthropic-beta": "context-1m-2025-08-07" };
+		const summaries = mergeBetaHeader(headers, ["context-1m-2025-08-07"], true);
+		assert.equal(getHeader(headers, "anthropic-beta"), "context-1m-2025-08-07");
+		assert.deepEqual(summaries, ["anthropic-beta: already carries context-1m-2025-08-07"]);
+	});
+
+	test("没有要补的 beta 时不动头", () => {
+		const headers: ProviderHeaders = { "anthropic-beta": "x" };
+		assert.deepEqual(mergeBetaHeader(headers, [], false), []);
+		assert.equal(getHeader(headers, "anthropic-beta"), "x");
 	});
 });

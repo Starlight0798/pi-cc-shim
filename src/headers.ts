@@ -37,6 +37,29 @@ export function applySessionIdHeader(headers: ProviderHeaders, name: string, ses
 	return [`${name}: "${before}" → "${sessionId}"`];
 }
 
+/** The beta that unlocks a 1M context window; Claude Code sends it per model, pi sends it for every [1m] model */
+export const CONTEXT_1M_BETA = "context-1m-2025-08-07";
+
+/**
+ * Claude Code carries its beta list only in the anthropic-beta header. A profile replaces that header and deletes
+ * payload.betas, so the betas pi itself would have sent (config `betas`, plus the 1M one for a [1m] model) are merged
+ * into the captured list here instead of being dropped silently.
+ */
+export function mergeBetaHeader(headers: ProviderHeaders, betas: readonly string[], oneMillionModel: boolean): string[] {
+	const wanted =
+		oneMillionModel && !betas.includes(CONTEXT_1M_BETA) ? [...betas, CONTEXT_1M_BETA] : [...betas];
+	if (wanted.length === 0) return [];
+	const name = "anthropic-beta";
+	const current = (getHeader(headers, name) ?? "")
+		.split(",")
+		.map((value) => value.trim())
+		.filter((value) => value.length > 0);
+	const missing = wanted.filter((beta) => !current.includes(beta));
+	if (missing.length === 0) return [`${name}: already carries ${wanted.join(", ")}`];
+	setHeader(headers, name, [...current, ...missing].join(","));
+	return [`${name}: added ${missing.join(", ")}`];
+}
+
 export class HeaderRewriter {
 	readonly #overrides: Readonly<Record<string, string>>;
 

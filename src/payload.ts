@@ -1,5 +1,6 @@
 import type { ShimConfig } from "./config.ts";
 import { buildUserId } from "./identity.ts";
+import { MODEL_1M_SUFFIX } from "./model-id.ts";
 import { isRecord, type AnthropicPayload, type TextBlock, type ToolDefinition } from "./types.ts";
 import type { EffectiveWire } from "./wire.ts";
 
@@ -25,17 +26,15 @@ export interface PayloadRule {
 }
 
 // ---------------------------------------------------------------------------
-// model: strip the [1m] suffix; 1M context is declared via betas instead
+// model: strip the [1m] suffix; 1M context travels as a beta (payload.betas, or the anthropic-beta header under a profile)
 // ---------------------------------------------------------------------------
-
-const MODEL_SUFFIX = /\[1m\]$/i;
 
 export const stripModelSuffixRule: PayloadRule = {
 	name: "model",
 	apply(payload) {
 		const model = payload.model;
-		if (typeof model !== "string" || !MODEL_SUFFIX.test(model)) return { payload };
-		const next = model.replace(MODEL_SUFFIX, "");
+		if (typeof model !== "string" || !MODEL_1M_SUFFIX.test(model)) return { payload };
+		const next = model.replace(MODEL_1M_SUFFIX, "");
 		return { payload: { ...payload, model: next }, summary: `model: ${model} → ${next}` };
 	},
 };
