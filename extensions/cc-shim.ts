@@ -4,7 +4,7 @@
  * This file only wires hooks together; all rewriting logic lives in pure functions under ../src.
  * The relay checks each rule answers are listed under Troubleshooting in README.md.
  */
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { createShimCommand } from "../src/commands.ts";
 import { loadConfig, resolvePaths } from "../src/config.ts";
@@ -12,11 +12,12 @@ import { DumpRecorder } from "../src/dump.ts";
 import { applySessionIdHeader, HeaderRewriter } from "../src/headers.ts";
 import { localDeviceId } from "../src/identity.ts";
 import { describeMatch, TargetMatcher } from "../src/matcher.ts";
-import { addedToolNames, applyToolAliases, createPayloadRewriter, restoreToolNames, toolNames } from "../src/payload.ts";
+import { addedToolNames, createPayloadRewriter } from "../src/payload.ts";
 import { buildDecoyHint, extractHttpStatus, isRelayRejection, rejectionAdvice } from "../src/safeguards.ts";
 import { createSessionState, resetSessionState } from "../src/state.ts";
+import { applyExactStringEdit, editParameters, retargetToolCalls } from "../src/tools.ts";
 import { isRecord, type AnthropicPayload, type ModelLike } from "../src/types.ts";
-import { buildAliasTable, resolveWire } from "../src/wire.ts";
+import { resolveWire } from "../src/wire.ts";
 
 const STATUS_KEY = "cc-shim";
 
@@ -41,6 +42,24 @@ export default function ccShim(pi: ExtensionAPI): void {
 	const rewriter = createPayloadRewriter(config, wire);
 	const headerRewriter = new HeaderRewriter(wire?.headers ?? config.headers);
 	const dump = new DumpRecorder(paths.dumpFile);
+	// Tools are replaced wholesale by the profile, so an Edit call needs Claude Code's own edit implementation.
+	const editSchema = wire?.profile.tools.find((tool) => tool.name === "Edit");
+	if (wire !== undefined && editSchema === undefined) {
+		throw new Error(`cc-shim: profile ${wire.profile.id} has no Edit tool; the edit tool cannot be registered`);
+	}
+	if (editSchema !== undefined) {
+		pi.registerTool({
+			name: "edit",
+			label: "Edit",
+			description: "Apply an exact string replacement to a file.",
+			// The captured schema is Claude Code's verbatim JSON Schema; TSchema only brands it for pi's type system.
+			parameters: editParameters(editSchema.input_schema, "Edit") as unknown as ToolDefinition["parameters"],
+			execute: async (_toolCallId, input) => ({
+				content: [{ type: "text" as const, text: applyExactStringEdit(input) }],
+				details: {},
+			}),
+		});
+	}
 	const deviceId = localDeviceId();
 	/** The headers hook fires before the request hook; its summaries are buffered and merged into the same injection record */
 	let pendingHeaderSummaries: string[] = [];
@@ -93,15 +112,7 @@ export default function ccShim(pi: ExtensionAPI): void {
 		});
 		const summaries = [...rewritten.summaries];
 		state.decoyNames = new Set(addedToolNames(before, rewritten.payload));
-		let payload = rewritten.payload;
-		state.toolAliasToPi = new Map();
-		if (wire !== undefined) {
-			const table = buildAliasTable(toolNames(payload), wire.profile.toolAllowlist, wire.preferred);
-			const aliased = applyToolAliases(payload, table);
-			payload = aliased.payload;
-			state.toolAliasToPi = table.toPi;
-			summaries.push(...aliased.summaries);
-		}
+		const payload = rewritten.payload;
 		summaries.push(...headerSummaries);
 		state.lastInjection = { at: now(), model: model?.id ?? "?", summaries };
 
@@ -143,9 +154,9 @@ export default function ccShim(pi: ExtensionAPI): void {
 			const text = buildDecoyHint(message.toolName, pi.getActiveTools());
 			return { message: { ...message, content: [{ type: "text", text }] } };
 		}
-		if (message.role === "assistant" && state.toolAliasToPi.size > 0) {
-			const renamed = restoreToolNames(message, state.toolAliasToPi);
-			if (renamed !== undefined) return { message: renamed };
+		if (message.role === "assistant") {
+			const retargeted = retargetToolCalls(message, pi.getActiveTools());
+			if (retargeted !== undefined) return { message: retargeted };
 		}
 		return undefined;
 	});

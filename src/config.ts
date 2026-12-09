@@ -8,10 +8,8 @@ import { profileIds, resolveProfile } from "./wire.ts";
  * Every relay check maps to an editable field, so rule drift can be fixed by editing JSON without waiting for a release.
  */
 export interface ShimConfig {
-	/** Wire profile id from src/wire.ts; empty keeps the generic rules below and applies no profile */
+	/** Wire profile id from profiles/, loaded at runtime; empty keeps the generic rules here and applies no profile */
 	profile: string;
-	/** pi tool name → Claude Code name, merged over the profile defaults; only read when a profile is active */
-	toolAliases: Record<string, string>;
 	/** Master switch; /cc-shim on|off only changes session state and never writes back to the file */
 	enabled: boolean;
 	/** Allowlist of provider keys from models.json, matched exactly against ctx.model.provider */
@@ -36,7 +34,6 @@ export interface ShimConfig {
 
 const DEFAULTS: ShimConfig = {
 	profile: "",
-	toolAliases: {},
 	enabled: true,
 	providers: [],
 	baseUrlPatterns: ["anyrouter.top"],
@@ -81,7 +78,6 @@ type FieldKind = "boolean" | "string" | "string[]" | "stringMap";
 
 const FIELD_KINDS: Record<keyof ShimConfig, FieldKind> = {
 	profile: "string",
-	toolAliases: "stringMap",
 	enabled: "boolean",
 	providers: "string[]",
 	baseUrlPatterns: "string[]",

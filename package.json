@@ -1,6 +1,6 @@
 {
   "name": "pi-cc-shim",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "🛂 Use Claude models in pi through relays that only accept Claude Code traffic (e.g. anyrouter). In-process request shim, no proxy.",
   "type": "module",
   "keywords": [
@@ -26,6 +26,7 @@
   "files": [
     "extensions",
     "src",
+    "profiles",
     "scripts",
     "README.md",
     "LICENSE"

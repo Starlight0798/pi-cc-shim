@@ -31,7 +31,7 @@ export function formatStatus(deps: CommandDeps, model: ModelLike | undefined): s
 		`🔧 Config: ${loaded.source === "file" ? paths.configFile : `built-in defaults (${paths.configFile} not found)`}`,
 		wire === undefined
 			? "🎭 Profile: none (generic shim rules)"
-			: `🎭 Profile: ${wire.profile.id} (${wire.profile.toolAllowlist.length} allowed tool names)`,
+			: `🎭 Profile: ${wire.profile.id} (Claude Code ${wire.profile.version}, ${wire.profile.tools.length} tools, ${wire.profile.system.reduce((total, block) => total + block.text.length, 0)} system chars)`,
 	];
 	if (loaded.warnings.length > 0) lines.push(`⚠️ Config warnings: ${loaded.warnings.join("; ")}`);
 

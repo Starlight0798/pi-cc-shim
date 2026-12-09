@@ -83,7 +83,6 @@ Optional `~/.pi/agent/pi-cc-shim.json`. Each relay check maps to one field, so y
 ```json
 {
   "profile": "",
-  "toolAliases": {},
   "enabled": true,
   "providers": [],
   "baseUrlPatterns": ["anyrouter.top"],
@@ -103,7 +102,6 @@ Optional `~/.pi/agent/pi-cc-shim.json`. Each relay check maps to one field, so y
 | Field                | Description                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------------- |
 | `profile`          | Send the wire shape captured from one real Claude Code version, see below; empty keeps the generic rules           |
-| `toolAliases`      | Overrides the built-in pi-tool → Claude Code name map used by`profile`                           |
 | `enabled`          | Master switch                                                                                     |
 | `providers`        | Exact provider keys from`models.json` to target; use it to narrow the scope                     |
 | `baseUrlPatterns`  | Fallback match:`baseUrl` contains any of these substrings                                       |
@@ -119,29 +117,38 @@ Fields of the wrong type fall back to their defaults and are reported at startup
 
 ### Claude Code profile
 
-`"profile": "claude-code-2.1.337"` swaps the generic rules for the exact wire shape captured from `claude -p` 2.1.337
-against a loopback listener. Measured against 4router, such a relay compares three things, and the profile carries all
-three:
+`"profile": "claude-code-2.1.337"` replaces pi's wire shape with one captured from a real `claude -p` request. A profile
+is data under `profiles/`, never code, so a new Claude Code release needs one capture and no change to this extension:
 
-- `headers`: `user-agent`, `x-app`, the `x-stainless-*` versions and `anthropic-beta`, set with the captured values.
-  A header written in the config file replaces the profile's value (case-insensitively); the field defaults do not, or the
-  generic `user-agent` would silently outvote the profile.
-- `payload.betas`: removed entirely; the captured list travels only in the `anthropic-beta` header, and 4router fails its preflight check on a body that still carries the key.
-- `tools[].name`: every outbound name is renamed into the captured allowlist, and the decoy stubs are dropped.
-
-The parts the relay ignores stay pi's own: system prompt, thinking, `max_tokens`, `metadata` and every tool description
-and JSON schema. Tool names are pure labels for the model, so renaming keeps pi-only tools such as `compress` or
-`acp_delegate` usable; the replies are renamed back in `message_end`, before pi runs the call.
-
-If the 25 captured names run out, the least assigned tools are dropped and listed in `/cc-shim status`. Extend
-`toolAliases` when a tool keeps getting dropped:
-
-```json
-{
-  "profile": "claude-code-2.1.337",
-  "toolAliases": { "compress": "Workflow", "grep": "Monitor" }
-}
+```bash
+# 1. Record one POST /v1/messages from Claude Code as {"path","headers","body"} — any loopback listener or proxy log works.
+# 2. Generate the profile; the id must be unique, the version is read from the captured user-agent.
+node scripts/profile-from-capture.mjs /tmp/cc-capture.json --id claude-code-2.1.400
+# 3. Select it in ~/.pi/agent/pi-cc-shim.json and restart pi.
 ```
+
+The generator keeps identity headers only (`user-agent`, `x-app`, `anthropic-beta`, `x-stainless-*`,
+`anthropic-version`) and drops auth, cookie, hop-by-hop and session headers, so a capture can never leak a token into
+the repository. `system` and `tools` are stored verbatim, `cache_control` included; a capture that lost its system
+prompt or a tool schema fails validation instead of producing a half-empty profile.
+
+What a profile replaces:
+
+| Part            | Behaviour                                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------------------- |
+| headers         | The captured identity headers are applied; a header written in the config file wins, the field defaults do not |
+| `system`        | Replaced by the captured blocks, so pi's own prompt never reaches the relay                                     |
+| `tools`         | Replaced by the captured definitions: names, descriptions and JSON schemas are Claude Code's                    |
+| `payload.betas` | Removed; the captured beta list travels only in the `anthropic-beta` header                                     |
+
+Because the outbound tools are Claude Code's, every tool call comes back with a Claude Code name. `Read`, `Write`,
+`Bash`, `Edit`, `WebFetch` and `WebSearch` are translated back to `read`, `write`, `bash`, the `edit` tool this
+extension registers from the captured schema, `fetch_content` and `web_search`, including their arguments
+(`file_path` → `path`, and pi-only names are dropped because pi's schema would reject them). A name without a pi
+counterpart is left alone, so pi reports an unknown tool instead of silently routing the call somewhere else.
+
+Selecting an id that is not on disk stops pi at startup with the list of available profiles: a typo must not fall back
+to the generic rules while looking active.
 
 ## 🕹️ Commands
 
