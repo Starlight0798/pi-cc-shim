@@ -188,6 +188,21 @@ The status code tells you which check failed (observed on anyrouter, 2026-09-18;
 | `429` / `520` | `x-claude-code-session-id` header missing (relay added this check around 2026-10-14) | `sessionIdHeader`                         |
 | `400`           | `anthropic-beta` header lacks `context-1m-2025-08-07`                              | `betas`                                   |
 
+### Coexisting with billion-context
+billion-context installs a fetch-level lane that rewrites the request *after* every extension hook, so on relays that fingerprint Claude Code traffic the pair ends in `403 Third-party apps are not allowed`. Measured against 4router: the lane's own headers (`x-bili-hop`, `x-bili-tunnel`) and the extra system block it appends are tolerated, its six tool declarations are not. It adds `compress`, `decompress`, `search_context`, `acp_status`, `acp_cache` and `acp_read_original_image` under bare names after the shim has already namespaced pi's tools, and a relay that validates the tool set rejects the request. The same six renamed to `mcp__pi__…` or `mcp__bili__…` pass, so the name is the whole difference.
+
+Turn its wire declarations off in `~/.config/billion-context/billion-context.json`:
+
+```json
+{
+  "compress": { "injectTool": false }
+}
+```
+
+This removes the bare declarations only. On pi the tools stay usable: billion-context registers them as pi tools, the shim namespaces them to `mcp__pi__*` like every other extra tool, and a namespaced call is renamed back to the bare name in history. Verified on 4router: a profile session that calls `mcp__pi__acp_status` runs billion-context's own handler and returns its state.
+
+The switch is process-wide and covers every provider. `ACP_COMPRESS_TOOL=0` and `diagnostics.noInjectTool` do the same thing, and neither is per-provider: `providers["<url>"].direct` is honoured only by lanes that rewrite the provider store. Do not fall back to `BILLION_CONTEXT_PLUGIN=0` — it disables compression entirely instead of the duplicate declarations.
+
 ## 🛠️ Development
 
 ```bash
