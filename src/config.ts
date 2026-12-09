@@ -1,12 +1,17 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isRecord } from "./types.ts";
+import { profileIds, resolveProfile } from "./wire.ts";
 
 /**
  * User config at ~/.pi/agent/pi-cc-shim.json.
  * Every relay check maps to an editable field, so rule drift can be fixed by editing JSON without waiting for a release.
  */
 export interface ShimConfig {
+	/** Wire profile id from src/wire.ts; empty keeps the generic rules below and applies no profile */
+	profile: string;
+	/** pi tool name → Claude Code name, merged over the profile defaults; only read when a profile is active */
+	toolAliases: Record<string, string>;
 	/** Master switch; /cc-shim on|off only changes session state and never writes back to the file */
 	enabled: boolean;
 	/** Allowlist of provider keys from models.json, matched exactly against ctx.model.provider */
@@ -30,6 +35,8 @@ export interface ShimConfig {
 }
 
 const DEFAULTS: ShimConfig = {
+	profile: "",
+	toolAliases: {},
 	enabled: true,
 	providers: [],
 	baseUrlPatterns: ["anyrouter.top"],
@@ -70,16 +77,18 @@ export function resolvePaths(agentDir: string): ShimPaths {
 // Validation: table-driven; a new field only needs one entry in FIELD_KINDS
 // ---------------------------------------------------------------------------
 
-type FieldKind = "boolean" | "string" | "string[]" | "headers";
+type FieldKind = "boolean" | "string" | "string[]" | "stringMap";
 
 const FIELD_KINDS: Record<keyof ShimConfig, FieldKind> = {
+	profile: "string",
+	toolAliases: "stringMap",
 	enabled: "boolean",
 	providers: "string[]",
 	baseUrlPatterns: "string[]",
 	systemPrompt: "string",
 	sessionIdHeader: "string",
 	toolNames: "string[]",
-	headers: "headers",
+	headers: "stringMap",
 	betas: "string[]",
 	stripModelSuffix: "boolean",
 	decoyToolHints: "boolean",
@@ -89,8 +98,9 @@ const KIND_TEXT: Record<FieldKind, string> = {
 	boolean: "a boolean",
 	string: "a string",
 	"string[]": "an array of strings",
-	headers: "an object of string values",
+	stringMap: "an object of string values",
 };
+
 
 function accepts(kind: FieldKind, value: unknown): boolean {
 	switch (kind) {
@@ -100,7 +110,7 @@ function accepts(kind: FieldKind, value: unknown): boolean {
 			return typeof value === "string";
 		case "string[]":
 			return Array.isArray(value) && value.every((item) => typeof item === "string");
-		case "headers":
+		case "stringMap":
 			return isRecord(value) && Object.values(value).every((item) => typeof item === "string");
 	}
 }
@@ -132,7 +142,10 @@ export function mergeConfig(raw: unknown): MergeResult {
 	for (const key of Object.keys(raw)) {
 		if (!(key in FIELD_KINDS)) warnings.push(`unknown field ${key} ignored`);
 	}
-
+	// A mistyped profile id would otherwise leave the extension looking active while every profile rule stays off.
+	if (config.profile.length > 0 && resolveProfile(config.profile) === undefined) {
+		warnings.push(`profile "${config.profile}" is not built in (available: ${profileIds().join(", ")}), profile rules inactive`);
+	}
 	// Once pi-ai sees anthropic-beta in the request headers it treats it as the full beta list and drops its own computed betas,
 	// so this header may only be added through the betas field on the payload.
 	const betaHeader = Object.keys(config.headers).find((name) => name.toLowerCase() === "anthropic-beta");

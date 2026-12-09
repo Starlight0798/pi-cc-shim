@@ -4,6 +4,7 @@ import type { DumpRecorder } from "./dump.ts";
 import { describeMatch, type TargetMatcher } from "./matcher.ts";
 import type { SessionState } from "./state.ts";
 import type { ModelLike } from "./types.ts";
+import { resolveWire } from "./wire.ts";
 
 export interface CommandDeps {
 	state: SessionState;
@@ -23,10 +24,14 @@ interface Subcommand {
 export function formatStatus(deps: CommandDeps, model: ModelLike | undefined): string {
 	const { state, loaded, paths } = deps;
 	const match = deps.matcher.evaluate(model, state.enabled);
+	const wire = resolveWire(loaded.config);
 	const lines: string[] = [
 		`🛂 pi-cc-shim ${match.matched ? "🟢 active" : "⚪ inactive"}: ${describeMatch(match)}`,
 		`🤖 Model: ${model ? `${model.provider} / ${model.id} (${model.api}, ${model.baseUrl})` : "none selected"}`,
 		`🔧 Config: ${loaded.source === "file" ? paths.configFile : `built-in defaults (${paths.configFile} not found)`}`,
+		wire === undefined
+			? "🎭 Profile: none (generic shim rules)"
+			: `🎭 Profile: ${wire.profile.id} (${wire.profile.toolAllowlist.length} allowed tool names)`,
 	];
 	if (loaded.warnings.length > 0) lines.push(`⚠️ Config warnings: ${loaded.warnings.join("; ")}`);
 

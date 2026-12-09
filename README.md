@@ -82,6 +82,8 @@ Optional `~/.pi/agent/pi-cc-shim.json`. Each relay check maps to one field, so y
 
 ```json
 {
+  "profile": "",
+  "toolAliases": {},
   "enabled": true,
   "providers": [],
   "baseUrlPatterns": ["anyrouter.top"],
@@ -100,6 +102,8 @@ Optional `~/.pi/agent/pi-cc-shim.json`. Each relay check maps to one field, so y
 
 | Field                | Description                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------------- |
+| `profile`          | Send the wire shape captured from one real Claude Code version, see below; empty keeps the generic rules           |
+| `toolAliases`      | Overrides the built-in pi-tool → Claude Code name map used by`profile`                           |
 | `enabled`          | Master switch                                                                                     |
 | `providers`        | Exact provider keys from`models.json` to target; use it to narrow the scope                     |
 | `baseUrlPatterns`  | Fallback match:`baseUrl` contains any of these substrings                                       |
@@ -112,6 +116,30 @@ Optional `~/.pi/agent/pi-cc-shim.json`. Each relay check maps to one field, so y
 | `decoyToolHints`   | Rewrite the error when the model calls a stub tool                                                |
 
 Fields of the wrong type fall back to their defaults and are reported at startup and in `/cc-shim status`.
+
+### Claude Code profile
+
+`"profile": "claude-code-2.1.337"` swaps the generic rules for the exact wire shape captured from `claude -p` 2.1.337
+against a loopback listener. Measured against 4router, such a relay compares three things, and the profile carries all
+three:
+
+- `headers`: `user-agent`, `x-app`, the `x-stainless-*` versions and `anthropic-beta`, set with the captured values.
+- `payload.betas`: replaced by the captured list instead of extended, because the header is derived from it.
+- `tools[].name`: every outbound name is renamed into the captured allowlist, and the decoy stubs are dropped.
+
+The parts the relay ignores stay pi's own: system prompt, thinking, `max_tokens`, `metadata` and every tool description
+and JSON schema. Tool names are pure labels for the model, so renaming keeps pi-only tools such as `compress` or
+`acp_delegate` usable; the replies are renamed back in `message_end`, before pi runs the call.
+
+If the 25 captured names run out, the least assigned tools are dropped and listed in `/cc-shim status`. Extend
+`toolAliases` when a tool keeps getting dropped:
+
+```json
+{
+  "profile": "claude-code-2.1.337",
+  "toolAliases": { "compress": "Workflow", "grep": "Monitor" }
+}
+```
 
 ## 🕹️ Commands
 

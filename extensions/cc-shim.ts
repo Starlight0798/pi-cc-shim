@@ -12,10 +12,11 @@ import { DumpRecorder } from "../src/dump.ts";
 import { applySessionIdHeader, HeaderRewriter } from "../src/headers.ts";
 import { localDeviceId } from "../src/identity.ts";
 import { describeMatch, TargetMatcher } from "../src/matcher.ts";
-import { addedToolNames, createPayloadRewriter } from "../src/payload.ts";
+import { addedToolNames, applyToolAliases, createPayloadRewriter, restoreToolNames, toolNames } from "../src/payload.ts";
 import { buildDecoyHint, extractHttpStatus, isRelayRejection, rejectionAdvice } from "../src/safeguards.ts";
 import { createSessionState, resetSessionState } from "../src/state.ts";
 import { isRecord, type AnthropicPayload, type ModelLike } from "../src/types.ts";
+import { buildAliasTable, resolveWire } from "../src/wire.ts";
 
 const STATUS_KEY = "cc-shim";
 
@@ -36,8 +37,9 @@ export default function ccShim(pi: ExtensionAPI): void {
 
 	const state = createSessionState(config.enabled);
 	const matcher = new TargetMatcher(config);
-	const rewriter = createPayloadRewriter(config);
-	const headerRewriter = new HeaderRewriter(config.headers);
+	const wire = resolveWire(config);
+	const rewriter = createPayloadRewriter(config, wire);
+	const headerRewriter = new HeaderRewriter(wire?.headers ?? config.headers);
 	const dump = new DumpRecorder(paths.dumpFile);
 	const deviceId = localDeviceId();
 	/** The headers hook fires before the request hook; its summaries are buffered and merged into the same injection record */
@@ -85,12 +87,22 @@ export default function ccShim(pi: ExtensionAPI): void {
 		}
 
 		const before = event.payload as AnthropicPayload;
-		const { payload, summaries: payloadSummaries } = rewriter.rewrite(before, {
+		const rewritten = rewriter.rewrite(before, {
 			deviceId,
 			sessionId: ctx.sessionManager.getSessionId(),
 		});
-		const summaries = [...payloadSummaries, ...headerSummaries];
-		state.decoyNames = new Set(addedToolNames(before, payload));
+		const summaries = [...rewritten.summaries];
+		state.decoyNames = new Set(addedToolNames(before, rewritten.payload));
+		let payload = rewritten.payload;
+		state.toolAliasToPi = new Map();
+		if (wire !== undefined) {
+			const table = buildAliasTable(toolNames(payload), wire.profile.toolAllowlist, wire.preferred);
+			const aliased = applyToolAliases(payload, table);
+			payload = aliased.payload;
+			state.toolAliasToPi = table.toPi;
+			summaries.push(...aliased.summaries);
+		}
+		summaries.push(...headerSummaries);
 		state.lastInjection = { at: now(), model: model?.id ?? "?", summaries };
 
 		const written = dump.captureRequest({ model, applied: true, matchReason: describeMatch(match), summaries, payload });
@@ -130,6 +142,10 @@ export default function ccShim(pi: ExtensionAPI): void {
 		) {
 			const text = buildDecoyHint(message.toolName, pi.getActiveTools());
 			return { message: { ...message, content: [{ type: "text", text }] } };
+		}
+		if (message.role === "assistant" && state.toolAliasToPi.size > 0) {
+			const renamed = restoreToolNames(message, state.toolAliasToPi);
+			if (renamed !== undefined) return { message: renamed };
 		}
 		return undefined;
 	});

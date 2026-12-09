@@ -21,12 +21,14 @@ export interface SessionState {
 	lastInjection?: InjectionRecord;
 	/** Stub tool names this extension appended to the last request, used to detect stray model calls */
 	decoyNames: ReadonlySet<string>;
+	/** Claude Code name → pi tool name, so replies arrive with the tool names pi knows */
+	toolAliasToPi: ReadonlyMap<string, string>;
 	/** Rejection status already alerted on, to avoid spamming during pi retries; cleared after a successful response */
 	alertedStatus?: number;
 }
 
 export function createSessionState(enabled: boolean): SessionState {
-	return { enabled, decoyNames: new Set() };
+	return { enabled, decoyNames: new Set(), toolAliasToPi: new Map() };
 }
 
 export function resetSessionState(state: SessionState, enabled: boolean): void {
@@ -34,5 +36,6 @@ export function resetSessionState(state: SessionState, enabled: boolean): void {
 	state.lastStatus = undefined;
 	state.lastInjection = undefined;
 	state.decoyNames = new Set();
+	state.toolAliasToPi = new Map();
 	state.alertedStatus = undefined;
 }
