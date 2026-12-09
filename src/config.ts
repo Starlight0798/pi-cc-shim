@@ -41,7 +41,8 @@ export interface ShimConfig {
 
 const DEFAULTS: ShimConfig = {
 	profile: "",
-	enabled: true,
+	// Off by default: a user has to opt in through the config file (or /cc-shim on for one session)
+	enabled: false,
 	providers: [],
 	baseUrlPatterns: ["anyrouter.top"],
 	systemPrompt: "You are Claude Code, Anthropic's official CLI for Claude.",

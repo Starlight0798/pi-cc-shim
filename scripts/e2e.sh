@@ -54,7 +54,7 @@ cat >"$TMP/settings.json" <<'JSON'
 }
 JSON
 cat >"$TMP/pi-cc-shim.json" <<'JSON'
-{ "providers": ["fake.relay"] }
+{ "enabled": true, "providers": ["fake.relay"] }
 JSON
 
 # Usage: run_pi <prompt> [extra pi args...]
@@ -96,7 +96,7 @@ done
 sed "s|http://127.0.0.1:$PORT|http://127.0.0.1:$PORT_PROFILE|" "$TMP/models.json" >"$PROFILE_DIR/models.json"
 cp "$TMP/settings.json" "$PROFILE_DIR/settings.json"
 cat >"$PROFILE_DIR/pi-cc-shim.json" <<'JSON'
-{ "profile": "claude-code-2.1.337", "providers": ["fake.relay"] }
+{ "enabled": true, "profile": "claude-code-2.1.337", "providers": ["fake.relay"] }
 JSON
 cat >"$TMP/prune-edit.ts" <<'TS'
 // Test-only extension: mimic packages like pi-hashline-edit-pro that remove `edit` from the active tool set

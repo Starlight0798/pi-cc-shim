@@ -50,7 +50,7 @@ describe("mergeConfig", () => {
 		});
 		assert.deepEqual(config.toolNames, defaultConfig().toolNames);
 		assert.deepEqual(config.betas, defaultConfig().betas);
-		assert.equal(config.enabled, true);
+		assert.equal(config.enabled, defaultConfig().enabled);
 		assert.equal(config.sessionIdHeader, defaultConfig().sessionIdHeader);
 		assert.equal(warnings.length, 5);
 	});

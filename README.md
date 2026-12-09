@@ -75,7 +75,7 @@ Add an `anthropic-messages` provider to `~/.pi/agent/models.json`. `baseUrl` mus
 }
 ```
 
-Any `baseUrl` containing `anyrouter.top` is matched out of the box; the provider key can be anything. Pick the model with `/model`. The footer shows `cc-shim 🟢` while the shim is active and `cc-shim ⚪` after `/cc-shim off`.
+The shim is off by default: set `"enabled": true` in `~/.pi/agent/pi-cc-shim.json` (or run `/cc-shim on` for one session). Any `baseUrl` containing `anyrouter.top` is matched out of the box; the provider key can be anything. Pick the model with `/model`. The footer shows `cc-shim 🟢` while the shim is active and `cc-shim ⚪` after `/cc-shim off`.
 
 ## 🔧 Options
 
@@ -84,7 +84,7 @@ Optional `~/.pi/agent/pi-cc-shim.json`. Each relay check maps to one field, so y
 ```json
 {
   "profile": "",
-  "enabled": true,
+  "enabled": false,
   "providers": [],
   "baseUrlPatterns": ["anyrouter.top"],
   "systemPrompt": "You are Claude Code, Anthropic's official CLI for Claude.",
@@ -96,7 +96,9 @@ Optional `~/.pi/agent/pi-cc-shim.json`. Each relay check maps to one field, so y
   },
   "betas": [],
   "stripModelSuffix": true,
-  "decoyToolHints": true
+  "decoyToolHints": true,
+  "profileExtras": "mcp",
+  "profilePrompt": "append"
 }
 ```
 
@@ -105,7 +107,7 @@ Optional `~/.pi/agent/pi-cc-shim.json`. Each relay check maps to one field, so y
 | `profile`          | Send the wire shape captured from one real Claude Code version, see below; empty keeps the generic rules           |
 | `profileExtras`    | In profile mode, which pi tools are appended to Claude Code's list: `"mcp"` (default, sent as `mcp__pi__<name>`), `"all"` (own names, fails on a collision with a Claude Code name) or `"none"` (the exact captured list) |
 | `profilePrompt`    | In profile mode, where pi's own prompt goes: `"append"` (default, after Claude Code's captured blocks) or `"replace"` (the captured blocks alone) |
-| `enabled`          | Master switch                                                                                     |
+| `enabled`          | Master switch, `false` by default: nothing is rewritten until the file sets `true` (or `/cc-shim on` for one session) |
 | `providers`        | Exact provider keys from`models.json` to target; use it to narrow the scope                     |
 | `baseUrlPatterns`  | Fallback match:`baseUrl` contains any of these substrings                                       |
 | `systemPrompt`     | Sentence inserted at`system[0]`; empty string disables it                                       |
