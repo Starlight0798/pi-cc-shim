@@ -126,7 +126,7 @@ three:
 - `headers`: `user-agent`, `x-app`, the `x-stainless-*` versions and `anthropic-beta`, set with the captured values.
   A header written in the config file replaces the profile's value (case-insensitively); the field defaults do not, or the
   generic `user-agent` would silently outvote the profile.
-- `payload.betas`: replaced by the captured list instead of extended, because the header is derived from it.
+- `payload.betas`: removed entirely; the captured list travels only in the `anthropic-beta` header, and 4router fails its preflight check on a body that still carries the key.
 - `tools[].name`: every outbound name is renamed into the captured allowlist, and the decoy stubs are dropped.
 
 The parts the relay ignores stay pi's own: system prompt, thinking, `max_tokens`, `metadata` and every tool description

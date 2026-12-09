@@ -139,23 +139,19 @@ export const metadataRule: PayloadRule = {
 	},
 };
 
-// ---------------------------------------------------------------------------
-// betas: replace with the captured list; a profile cannot simply append, because pi's own betas would change the header
+// betas: drop pi's top-level list entirely. Claude Code only carries the list in the anthropic-beta header, and 4router
+// answers a body that still has payload.betas with "preflight check failed", so a profile deletes the key instead of
+// rewriting it (the header comes from the profile headers).
 // ---------------------------------------------------------------------------
 
-export function exactBetasRule(betas: readonly string[]): PayloadRule {
+export function stripBetasRule(): PayloadRule {
 	return {
 		name: "betas",
 		apply(payload) {
-			const existing = Array.isArray(payload.betas)
-				? payload.betas.filter((item): item is string => typeof item === "string")
-				: [];
-			const same = existing.length === betas.length && existing.every((beta, index) => beta === betas[index]);
-			if (same) return { payload };
-			return {
-				payload: { ...payload, betas: [...betas] },
-				summary: `betas: replaced ${existing.length === 0 ? "empty list" : existing.join(", ")} with the captured list`,
-			};
+			if (!("betas" in payload)) return { payload };
+			const next = { ...payload };
+			delete next.betas;
+			return { payload: next, summary: "betas: removed the top-level list (it travels in the anthropic-beta header)" };
 		},
 	};
 }
@@ -304,8 +300,8 @@ export class PayloadRewriter {
 
 /**
  * Assemble the rule chain from config; disabled rules are left out so no flags are re-checked at runtime.
- * With a wire profile active the decoy stubs are pointless (their names are not in the allowlist) and the captured
- * beta list must replace pi's own, not extend it.
+ * With a wire profile active the decoy stubs are pointless (their names are not in the allowlist) and pi's top-level
+ * beta list is removed outright, because the captured list only belongs in the anthropic-beta header.
  */
 export function createPayloadRewriter(config: ShimConfig, wire?: EffectiveWire): PayloadRewriter {
 	const rules: PayloadRule[] = [];
@@ -313,7 +309,7 @@ export function createPayloadRewriter(config: ShimConfig, wire?: EffectiveWire):
 	if (config.systemPrompt.length > 0) rules.push(systemPromptRule(config.systemPrompt));
 	if (config.toolNames.length > 0 && wire === undefined) rules.push(decoyToolsRule(config.toolNames));
 	rules.push(metadataRule);
-	if (wire !== undefined) rules.push(exactBetasRule(wire.betas));
+	if (wire !== undefined) rules.push(stripBetasRule());
 	else if (config.betas.length > 0) rules.push(betasRule(config.betas));
 	return new PayloadRewriter(rules);
 }

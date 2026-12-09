@@ -4,7 +4,7 @@ import { defaultConfig, mergeConfig } from "../src/config.ts";
 import {
 	applyToolAliases,
 	createPayloadRewriter,
-	exactBetasRule,
+	stripBetasRule,
 	restoreToolNames,
 	toolNames,
 } from "../src/payload.ts";
@@ -82,15 +82,16 @@ describe("resolveWire", () => {
 	});
 });
 
-describe("exactBetasRule", () => {
-	test("整表替换而不是追加", () => {
-		const out = exactBetasRule(["a", "b"]).apply({ betas: ["pi-beta", "a"] }, ctx);
-		assert.deepEqual(out.payload.betas, ["a", "b"]);
-		assert.match(out.summary ?? "", /betas: replaced/);
+describe("stripBetasRule", () => {
+	test("删除顶层 betas 而不是改写", () => {
+		const out = stripBetasRule().apply({ betas: ["pi-beta", "a"], model: "m" }, ctx);
+		assert.equal("betas" in out.payload, false);
+		assert.equal(out.payload.model, "m");
+		assert.match(out.summary ?? "", /betas: removed/);
 	});
 
-	test("已经一致时不产生摘要", () => {
-		const out = exactBetasRule(["a"]).apply({ betas: ["a"] }, ctx);
+	test("没有 betas 时不产生摘要", () => {
+		const out = stripBetasRule().apply({ model: "m" }, ctx);
 		assert.equal(out.summary, undefined);
 	});
 });
@@ -152,12 +153,12 @@ describe("restoreToolNames", () => {
 });
 
 describe("createPayloadRewriter with a profile", () => {
-	test("profile 激活时不追加诱饵工具，beta 整表替换", () => {
+	test("profile 激活时不追加诱饵工具，顶层 betas 被删除", () => {
 		const config = { ...defaultConfig(), profile: CLAUDE_CODE_2_1_337.id, toolNames: ["Glob"] };
 		const wire = resolveWire(config)!;
 		const out = createPayloadRewriter(config, wire).rewrite({ tools: [tool("read")], betas: ["pi-beta"] }, ctx);
 		assert.deepEqual(toolNames(out.payload), ["read"]);
-		assert.deepEqual(out.payload.betas, wire.betas);
+		assert.equal("betas" in out.payload, false);
 	});
 });
 

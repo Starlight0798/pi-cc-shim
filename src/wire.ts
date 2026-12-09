@@ -12,8 +12,6 @@ export interface WireProfile {
 	id: string;
 	/** Overrides applied on top of pi's headers; anthropic-beta is included so the SDK forwards the captured list verbatim */
 	headers: Readonly<Record<string, string>>;
-	/** Must equal headers["anthropic-beta"] as a list: pi-ai usually sends the header from payload.betas */
-	betas: readonly string[];
 	/** Tool names the relay accepts; every outbound name must be one of these, and a subset is enough */
 	toolAllowlist: readonly string[];
 }
@@ -33,12 +31,7 @@ export const CLAUDE_CODE_2_1_337: WireProfile = {
 		"x-stainless-runtime-version": "v26.12.1",
 		"x-stainless-timeout": "600",
 	},
-	betas: [
-		"claude-code-20250219",
-		"interleaved-thinking-2025-05-14",
-		"context-management-2025-06-27",
-		"effort-2025-11-24",
-	],
+	// The anthropic-beta list above is the only place the betas travel: Claude Code never puts them in the payload.
 	// 2.1.337 no longer offers Glob/Grep as tools, so those names are absent here too
 	toolAllowlist: [
 		"Agent",
@@ -156,7 +149,6 @@ export function buildAliasTable(
 export interface EffectiveWire {
 	profile: WireProfile;
 	headers: Record<string, string>;
-	betas: readonly string[];
 	preferred: Readonly<Record<string, string>>;
 }
 /**
@@ -190,7 +182,6 @@ export function resolveWire(
 	return {
 		profile,
 		headers: mergeHeaders(profile.headers, headerOverrides),
-		betas: profile.betas,
 		preferred: { ...DEFAULT_TOOL_ALIASES, ...config.toolAliases },
 	};
 }
