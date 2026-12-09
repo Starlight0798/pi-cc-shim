@@ -44,19 +44,21 @@ export default function ccShim(pi: ExtensionAPI): void {
 	const headerRewriter = new HeaderRewriter(wire?.headers ?? config.headers);
 	const dump = new DumpRecorder(paths.dumpFile);
 	// Tools are replaced wholesale by the profile, so an Edit call needs Claude Code's own edit implementation.
+	// It is registered as `cc_edit`: a tool named `edit` would shadow pi's own and be pruned by packages such as
+	// pi-hashline-edit-pro, which removes `edit` from the active set at session_start.
 	const editSchema = wire?.profile.tools.find((tool) => tool.name === "Edit");
 	if (wire !== undefined && editSchema === undefined) {
-		throw new Error(`cc-shim: profile ${wire.profile.id} has no Edit tool; the edit tool cannot be registered`);
+		throw new Error(`cc-shim: profile ${wire.profile.id} has no Edit tool; cc_edit cannot be registered`);
 	}
 	if (editSchema !== undefined) {
 		pi.registerTool({
-			name: "edit",
+			name: "cc_edit",
 			label: "Edit",
 			description: "Apply an exact string replacement to a file.",
 			// The captured schema is Claude Code's verbatim JSON Schema; TSchema only brands it for pi's type system.
 			parameters: editParameters(editSchema.input_schema, "Edit") as unknown as ToolDefinition["parameters"],
 			execute: async (_toolCallId, input) => ({
-				content: [{ type: "text" as const, text: applyExactStringEdit(input) }],
+				content: [{ type: "text" as const, text: await applyExactStringEdit(input) }],
 				details: {},
 			}),
 		});
@@ -113,7 +115,9 @@ export default function ccShim(pi: ExtensionAPI): void {
 			sessionId: ctx.sessionManager.getSessionId(),
 		});
 		const summaries = [...rewritten.summaries];
-		state.decoyNames = new Set(addedToolNames(before, rewritten.payload));
+		// Only the generic rules append stubs; a profile replaces the whole list, and its real CC names must never be
+		// mistaken for decoys or a failing Bash/Read would have its error replaced by a "use another tool" hint
+		state.decoyNames = wire === undefined ? new Set(addedToolNames(before, rewritten.payload)) : new Set();
 		const payload = rewritten.payload;
 		summaries.push(...headerSummaries);
 		state.lastInjection = { at: now(), model: model?.id ?? "?", summaries };
@@ -156,7 +160,9 @@ export default function ccShim(pi: ExtensionAPI): void {
 			const text = buildDecoyHint(message.toolName, pi.getActiveTools());
 			return { message: { ...message, content: [{ type: "text", text }] } };
 		}
-		if (message.role === "assistant") {
+		// A profile sends Claude Code's tool list, so genuine CC names have to be routed back. The generic rules only
+		// append stubs, and a stub call must stay a stub call: executing it would hide the hint the stub exists for.
+		if (wire !== undefined && message.role === "assistant") {
 			const retargeted = retargetToolCalls(message, pi.getActiveTools());
 			if (retargeted !== undefined) return { message: retargeted };
 		}

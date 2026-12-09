@@ -6,15 +6,16 @@
  * a name without an equivalent is left alone, so pi answers "unknown tool" instead of quietly doing something else.
  */
 import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import { isRecord } from "./types.ts";
 
-
-/** Claude Code name → pi tool. Edit runs the `edit` tool this extension registers from the captured schema. */
+/** Claude Code name → pi tool. Edit runs `cc_edit`, the tool this extension registers from the captured schema. */
 const WIRE_TO_PI: Readonly<Record<string, string>> = {
 	Read: "read",
 	Write: "write",
 	Bash: "bash",
-	Edit: "edit",
+	Edit: "cc_edit",
 	WebFetch: "fetch_content",
 	WebSearch: "web_search",
 };
@@ -50,8 +51,11 @@ export function translateArguments(wireName: string, args: Record<string, unknow
 			if (typeof filePath !== "string") return undefined;
 			return { path: filePath, content };
 		}
-		case "Bash":
-			return pick(args, ["command", "timeout"]);
+		case "Bash": {
+			const { command } = args;
+			if (typeof command !== "string") return undefined;
+			return { command, ...pick(args, ["timeout"]) };
+		}
 		case "WebFetch": {
 			const { url } = args;
 			if (typeof url !== "string") return undefined;
@@ -102,21 +106,36 @@ export function editParameters(toolSchema: unknown, toolName: string): Record<st
 }
 
 /** Exact-string edit with Claude Code's contract: a missing or ambiguous match is an error, never a guess */
-export function applyExactStringEdit(input: unknown): string {
+export async function applyExactStringEdit(input: unknown): Promise<string> {
 	if (!isRecord(input)) throw new Error("edit arguments must be an object");
 	const { file_path: filePath, old_string: oldString, new_string: newString, replace_all: replaceAll } = input;
 	if (typeof filePath !== "string" || typeof oldString !== "string" || typeof newString !== "string") {
 		throw new Error("edit needs file_path, old_string and new_string as strings");
 	}
-	const source = readFileSync(filePath, "utf8");
-	const occurrences = source.split(oldString).length - 1;
-	if (occurrences === 0) {
-		throw new Error(`old_string was not found in ${filePath}`);
-	}
-	if (occurrences > 1 && replaceAll !== true) {
-		throw new Error(`old_string appears ${occurrences} times in ${filePath}; add more context or pass replace_all: true`);
-	}
-	const next = replaceAll === true ? source.split(oldString).join(newString) : source.replace(oldString, newString);
-	writeFileSync(filePath, next);
-	return `Edited ${filePath} (${replaceAll === true ? occurrences : 1} replacement${replaceAll === true && occurrences > 1 ? "s" : ""})`;
+	if (oldString.length === 0) throw new Error("old_string must not be empty");
+	// pi serializes edits to the same file through one queue; sharing it keeps this tool from interleaving with pi's own edit
+	return withFileMutationQueue(resolve(filePath), async () => {
+		const source = readFileSync(filePath, "utf8");
+		const occurrences = source.split(oldString).length - 1;
+		if (occurrences === 0) {
+			throw new Error(`old_string was not found in ${filePath}`);
+		}
+		if (occurrences > 1 && replaceAll !== true) {
+			throw new Error(`old_string appears ${occurrences} times in ${filePath}; add more context or pass replace_all: true`);
+		}
+		const next = replaceLiteral(source, oldString, newString, replaceAll === true);
+		writeFileSync(filePath, next);
+		const replaced = replaceAll === true ? occurrences : 1;
+		return `Edited ${filePath} (${replaced} replacement${replaced > 1 ? "s" : ""})`;
+	});
+}
+
+/**
+ * Replace without String.replace: a string replacement interprets $&, $' and $1, so a new_string containing a dollar
+ * sign would be corrupted. indexOf/slice treats both sides as literal text.
+ */
+function replaceLiteral(source: string, search: string, replacement: string, all: boolean): string {
+	if (all) return source.split(search).join(replacement);
+	const at = source.indexOf(search);
+	return source.slice(0, at) + replacement + source.slice(at + search.length);
 }

@@ -8,7 +8,7 @@
 import { createServer } from "node:http";
 
 const PORT = Number(process.env.PORT ?? 8787);
-const CC_SENTENCE = "You are Claude Code, Anthropic's official CLI for Claude.";
+const CC_SENTENCE = process.env.RELAY_IDENTITY_SENTENCE ?? "You are Claude Code, Anthropic's official CLI for Claude.";
 const REQUIRED_BETA = "context-1m-2025-08-07";
 const CC_TOOLS = new Set([
 	"Agent", "Bash", "Edit", "Read", "Write", "Glob", "Grep",
@@ -76,6 +76,23 @@ function streamDecoyToolUse(res, model) {
 	res.end();
 }
 
+/** Makes the model call Claude Code's Edit tool, so the shim's own edit implementation is exercised end to end */
+function streamEditToolUse(res, model, filePath) {
+	const input = JSON.stringify({ file_path: filePath, old_string: "hello", new_string: "world" });
+	const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+	res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+	send("message_start", {
+		type: "message_start",
+		message: { id: "msg_fake_edit", type: "message", role: "assistant", model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 12, output_tokens: 0 } },
+	});
+	send("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_edit_1", name: "Edit", input: {} } });
+	send("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: input } });
+	send("content_block_stop", { type: "content_block_stop", index: 0 });
+	send("message_delta", { type: "message_delta", delta: { stop_reason: "tool_use", stop_sequence: null }, usage: { output_tokens: 5 } });
+	send("message_stop", { type: "message_stop" });
+	res.end();
+}
+
 /** Extract the tool_result text from the last user message, or undefined if there is none */
 function lastToolResultText(messages) {
 	const last = Array.isArray(messages) ? messages[messages.length - 1] : undefined;
@@ -120,8 +137,11 @@ createServer((req, res) => {
 		}
 		// Script: user says call-decoy → reply with a tool_use for Read; on tool_result → echo its text; otherwise → pong
 		const toolResultText = lastToolResultText(body.messages);
+		const prompt = lastUserText(body.messages);
+		const editTarget = process.env.FAKE_RELAY_EDIT_PATH;
 		if (toolResultText !== undefined) streamText(res, body.model, `tool_result: ${toolResultText}`);
-		else if (lastUserText(body.messages).includes("call-decoy")) streamDecoyToolUse(res, body.model);
+		else if (prompt.includes("call-cc-edit") && editTarget !== undefined) streamEditToolUse(res, body.model, editTarget);
+		else if (prompt.includes("call-decoy")) streamDecoyToolUse(res, body.model);
 		else streamPong(res, body.model);
 	});
 }).listen(PORT, "127.0.0.1", () => console.error(`[fake-relay] listening on http://127.0.0.1:${PORT}`));

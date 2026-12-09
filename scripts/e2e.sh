@@ -8,8 +8,10 @@ PORT="${PORT:-8787}"
 TMP="$(mktemp -d)"
 RELAY_LOG="$TMP/relay.log"
 RELAY_PID=""
+RELAY_PROFILE_PID=""
 cleanup() {
 	if [ -n "$RELAY_PID" ]; then kill "$RELAY_PID" 2>/dev/null || true; wait "$RELAY_PID" 2>/dev/null || true; fi
+	if [ -n "$RELAY_PROFILE_PID" ]; then kill "$RELAY_PROFILE_PID" 2>/dev/null || true; wait "$RELAY_PROFILE_PID" 2>/dev/null || true; fi
 	rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -78,7 +80,37 @@ echo "== 4. 模型误调诱饵工具 Read（预期 toolResult 被改写成指向
 OUT_DECOY="$(run_pi "call-decoy" -e "$ROOT/extensions/cc-shim.ts")"
 echo "$OUT_DECOY" | tail -n 3
 
-echo "== 5. 去掉 x-claude-code-session-id 头（预期被假 relay 拒绝）"
+echo "== 5. profile 模式：下游扩展剔除 edit 后，Claude Code 的 Edit 仍然执行"
+PORT_PROFILE=$((PORT + 1))
+PROFILE_DIR="$TMP/profile"
+EDIT_TARGET="$TMP/edit-target.txt"
+mkdir -p "$PROFILE_DIR"
+printf 'hello\n' >"$EDIT_TARGET"
+RELAY_IDENTITY_SENTENCE="You are a Claude agent, built on Anthropic's Claude Agent SDK." FAKE_RELAY_EDIT_PATH="$EDIT_TARGET" \
+	PORT="$PORT_PROFILE" node "$ROOT/scripts/fake-relay.mjs" 2>"$TMP/relay-profile.log" &
+RELAY_PROFILE_PID=$!
+for _ in $(seq 1 50); do
+	curl -s -o /dev/null "http://127.0.0.1:$PORT_PROFILE/" && break
+	sleep 0.1
+done
+sed "s|http://127.0.0.1:$PORT|http://127.0.0.1:$PORT_PROFILE|" "$TMP/models.json" >"$PROFILE_DIR/models.json"
+cp "$TMP/settings.json" "$PROFILE_DIR/settings.json"
+cat >"$PROFILE_DIR/pi-cc-shim.json" <<'JSON'
+{ "profile": "claude-code-2.1.337", "providers": ["fake.relay"] }
+JSON
+cat >"$TMP/prune-edit.ts" <<'TS'
+// Test-only extension: mimic packages like pi-hashline-edit-pro that remove `edit` from the active tool set
+export default function pruneEdit(pi: any): void {
+	pi.on("session_start", () => {
+		pi.setActiveTools(pi.getActiveTools().filter((name: string) => name !== "edit"));
+	});
+}
+TS
+OUT_PROFILE="$(PI_CODING_AGENT_DIR="$PROFILE_DIR" pi -p --no-session --offline -ne -ns -np -nc "call-cc-edit" \
+	-e "$ROOT/extensions/cc-shim.ts" -e "$TMP/prune-edit.ts" </dev/null 2>&1 || true)"
+echo "$OUT_PROFILE" | tail -n 3
+
+echo "== 6. 去掉 x-claude-code-session-id 头（预期被假 relay 拒绝）"
 cat >"$TMP/strip-session-id.ts" <<'TS'
 // Test-only extension: drop the header the shim just set, so the fake relay rejects the request
 export default function stripSessionId(pi: any): void {
@@ -92,7 +124,7 @@ TS
 OUT_NOSID="$(run_pi "Reply with exactly: pong" -e "$ROOT/extensions/cc-shim.ts" -e "$TMP/strip-session-id.ts")"
 echo "$OUT_NOSID" | tail -n 3
 
-echo "== 6. RPC 模式：命令、dump 落盘、状态记录"
+echo "== 7. RPC 模式：命令、dump 落盘、状态记录"
 OUT_RPC="$(PI_CODING_AGENT_DIR="$TMP" node "$ROOT/scripts/e2e-rpc.mjs" "$ROOT/extensions/cc-shim.ts" 2>&1 || true)"
 echo "$OUT_RPC"
 
@@ -107,6 +139,9 @@ if grep -q "pong" <<<"$OUT_NOSID"; then echo "FAIL: 去掉 session-id 头后仍�
 if ! grep -q "x-claude-code-session-id" <<<"$OUT_NOSID"; then echo "FAIL: 输出里没有 session-id 头被拒的提示"; STATUS=1; fi
 if ! grep -q "placeholder injected by pi-cc-shim" <<<"$OUT_DECOY"; then echo "FAIL: 诱饵工具的 toolResult 未被改写"; STATUS=1; fi
 if ! grep -q 'Call `read` instead' <<<"$OUT_DECOY"; then echo "FAIL: 提示未指向 pi 的 read 工具"; STATUS=1; fi
+if ! grep -q "1 replacement" <<<"$OUT_PROFILE"; then echo "FAIL: profile 模式下 Claude Code 的 Edit 未执行（可能被下游扩展剔除）"; STATUS=1; fi
+if [ "$(cat "$EDIT_TARGET")" != "world" ]; then echo "FAIL: profile 模式下 Edit 没有改写文件"; STATUS=1; fi
+if ! grep -q "] 200 ok" "$TMP/relay-profile.log"; then echo "FAIL: profile 模式的请求未被假 relay 接受"; STATUS=1; fi
 if ! grep -q "RPC e2e PASS" <<<"$OUT_RPC"; then echo "FAIL: RPC 场景未通过"; STATUS=1; fi
 if ! grep -q "] 200 ok" "$RELAY_LOG"; then echo "FAIL: relay 日志里没有 200"; STATUS=1; fi
 [ "$STATUS" -eq 0 ] && echo "PASS"

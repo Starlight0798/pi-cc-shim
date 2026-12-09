@@ -21,8 +21,6 @@ export interface SessionState {
 	lastInjection?: InjectionRecord;
 	/** Stub tool names this extension appended to the last request, used to detect stray model calls */
 	decoyNames: ReadonlySet<string>;
-	/** Claude Code name → pi tool name, so replies arrive with the tool names pi knows */
-	/** Rejection status already alerted on, to avoid spamming during pi retries; cleared after a successful response */
 	alertedStatus?: number;
 }
 
